@@ -31,23 +31,30 @@ type config struct {
 	Hold                                     bool
 }
 type app struct {
-	terms                                                                                            *ui.Signal[[]Term]
-	word, wave, expand                                                                               *ui.Signal[string]
-	main, panel                                                                                      *mygo.Window
-	path, registered, key                                                                            string
-	cl                                                                                               client.Client
-	settings                                                                                         Settings
-	microphones                                                                                      map[string]string
-	url, password, device, language, pref, style, format, message, stage, draft, custom, instruction *ui.Signal[string]
-	shortcuts                                                                                        *ui.Signal[ui.KeyShortcut]
-	styles                                                                                           *ui.Signal[[]string]
-	hold, ready, canLocal, canCopy, canRetry, recording                                              *ui.Signal[bool]
-	ticker                                                                                           *time.Ticker
-	syncAfter                                                                                        time.Time
-	busy, pressed                                                                                    bool
-	round                                                                                            *round
+	draft                                                                                     *ui.Signal[revision]
+	diffInfo                                                                                  *ui.Signal[string]
+	placement                                                                                 *mygo.Rectangle
+	terms                                                                                     *ui.Signal[[]Term]
+	word, wave, expand                                                                        *ui.Signal[string]
+	main, panel                                                                               *mygo.Window
+	path, registered, key                                                                     string
+	cl                                                                                        client.Client
+	settings                                                                                  Settings
+	microphones                                                                               map[string]string
+	url, password, device, language, pref, style, format, message, stage, custom, instruction *ui.Signal[string]
+	shortcuts                                                                                 *ui.Signal[ui.KeyShortcut]
+	styles                                                                                    *ui.Signal[[]string]
+	hold, ready, canLocal, canCopy, canRetry, recording                                       *ui.Signal[bool]
+	ticker                                                                                    *time.Ticker
+	syncAfter                                                                                 time.Time
+	busy, pressed                                                                             bool
+	round                                                                                     *round
 }
 type round struct {
+	raw           string
+	revision      revision
+	until, hideAt time.Time
+	applied       bool
 	Start
 	target               target
 	start, stopped       time.Time
@@ -76,7 +83,7 @@ func Run() {
 		if _, ok := m[c.Device]; !ok {
 			c.Device = "系统默认"
 		}
-		a := &app{word: str(""), wave: str(""), expand: str("展开"), terms: ui.NewSignalFunc([]Term{}, slices.Equal[[]Term]), path: path, microphones: m, url: str(c.Address), password: str(""), device: str(c.Device), language: str("中文简体 · 中英混排"), pref: str(""), style: str(c.Style), format: str(c.Format), message: str("首次使用请打开管理后台，设置密码并连接两个模型。"), stage: str(""), draft: str(""), custom: str(""), instruction: str(""), shortcuts: ui.NewSignal(shortcut), styles: ui.NewSignalFunc([]string{"自然", "正式", "简洁", "结构化"}, slices.Equal[[]string]), hold: ui.NewSignal(c.Hold), ready: ui.NewSignal(false), canLocal: ui.NewSignal(false), canCopy: ui.NewSignal(false), canRetry: ui.NewSignal(false), recording: ui.NewSignal(false)}
+		a := &app{word: str(""), wave: str(""), expand: str("展开"), terms: ui.NewSignalFunc([]Term{}, slices.Equal[[]Term]), path: path, microphones: m, url: str(c.Address), password: str(""), device: str(c.Device), language: str("中文简体 · 中英混排"), pref: str(""), style: str(c.Style), format: str(c.Format), message: str("首次使用请打开管理后台，设置密码并连接两个模型。"), stage: str(""), draft: ui.NewSignal(revision{}), diffInfo: str(""), custom: str(""), instruction: str(""), shortcuts: ui.NewSignal(shortcut), styles: ui.NewSignalFunc([]string{"自然", "正式", "简洁", "结构化"}, slices.Equal[[]string]), hold: ui.NewSignal(c.Hold), ready: ui.NewSignal(false), canLocal: ui.NewSignal(false), canCopy: ui.NewSignal(false), canRetry: ui.NewSignal(false), recording: ui.NewSignal(false)}
 		a.main = mygo.NewWindow(mygo.WindowOptions{Title: "Say It", Width: 550, Height: 660, Content: ui.View(a.view)})
 		a.main.OnClosed(func() { a.dismiss(); mygo.App.Quit() })
 		a.panel = mygo.NewWindow(mygo.WindowOptions{Title: "Say It · Voice", Panel: true, Hidden: true, DisableFocus: true, AlwaysOnTop: true, SkipTaskbar: true, Transparent: true, Frameless: true, CornerRadius: 18, Width: 560, Height: 178, Content: ui.View(a.overlay)})
@@ -195,7 +202,11 @@ func (a *app) options() {
 func (a *app) overlay() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(18), s.Padding(16, 20), s.Gap(9), s.Background(s.Hex("#202328"))).Children(func() {
 		row(func() {
-			ui.Text(a.stage).Style(s.TextColor(s.Hex("#91E3C5")), s.Grow(1))
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.Height(30)).DragWindow().Children(func() {
+				ui.Text("⠿").Style(s.FontSize(21), s.TextColor(s.Hex("#A0A9B5")))
+				ui.Text(a.stage).Style(s.TextColor(s.Hex("#91E3C5")), s.Grow(1))
+				ui.Text(a.diffInfo).Style(s.TextColor(s.Hex("#D4DBE3")))
+			})
 			ui.Show(func() bool { return a.canLocal.Get() }, func() { ui.Button("使用本地结果").OnClick(a.useLocal) })
 			ui.Show(func() bool { return a.canRetry.Get() }, func() {
 				ui.Button("重试").OnClick(func() {
@@ -213,7 +224,9 @@ func (a *app) overlay() {
 			ui.Show(func() bool { return a.recording.Get() }, func() { ui.Button("结束").OnClick(a.stop) })
 			ui.Button("关闭").OnClick(a.dismiss)
 		})
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() { ui.Text(a.draft).Style(s.TextColor(s.Hex("#FAFAFA")), s.Width(s.Fill), s.FontSize(18)) })
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Spans(func() []ui.Span { return a.draft.Get().spans() }).Style(s.TextColor(s.Hex("#FAFAFA")), s.Width(s.Fill), s.FontSize(18)).ContentTransition(morph)
+		})
 		row(func() {
 			ui.Select(a.style, a.styles).Label("风格").Style(s.Width(132))
 			ui.Select(a.format, []string{"纯文本", "Markdown"}).Label("格式").Style(s.Width(114))

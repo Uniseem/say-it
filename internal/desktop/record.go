@@ -45,6 +45,9 @@ func (a *app) trigger() {
 	if a.pressed || !a.ready.Peek() {
 		return
 	}
+	if a.round != nil && a.round.applied {
+		a.close()
+	}
 	a.pressed = true
 	a.ticker.Reset(32 * time.Millisecond)
 	if a.round != nil {
@@ -105,13 +108,19 @@ func (a *app) trigger() {
 	a.canCopy.Set(false)
 	a.canRetry.Set(false)
 	a.stage.Set("正在聆听")
-	a.draft.Set("请说话…")
+	a.draft.Set(revision{after: "请说话…"})
+	a.diffInfo.Set("")
 	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint()).WorkArea
 	w, h := a.panel.Size()
 	h = 178
 	a.expand.Set("展开")
 	a.wave.Set("")
-	a.panel.SetBounds(mygo.Rectangle{X: d.X + (d.Width-w)/2, Y: d.Y + d.Height - h - 82, Width: w, Height: h})
+	box := mygo.Rectangle{X: d.X + (d.Width-w)/2, Y: d.Y + d.Height - h - 82, Width: w, Height: h}
+	if p := a.placement; p != nil && p.X >= d.X && p.X+w <= d.X+d.Width && p.Y >= d.Y && p.Y+h <= d.Y+d.Height {
+		box.X = p.X
+		box.Y = p.Y
+	}
+	a.panel.SetBounds(box)
 	a.panel.ShowInactive()
 	cl, lang := a.cl, a.settings.Language
 	go func() {
@@ -154,6 +163,14 @@ func (a *app) tick() {
 	}
 	if down("Escape") {
 		a.dismiss()
+		return
+	}
+	if !r.until.IsZero() && time.Now().After(r.until) {
+		a.showRevision(r, "", r.full, false, 0)
+		a.diffInfo.Set("")
+	}
+	if r.applied && time.Now().After(r.hideAt) {
+		a.close()
 		return
 	}
 	if r.result != "" {
@@ -213,12 +230,33 @@ func (a *app) handle(r *round, e Event) {
 			return
 		}
 	case "asr":
+		r.raw = e.Text
 		r.cloud = e.Text
+		if r.full != "" && !strings.HasPrefix(e.Text, r.full) && !strings.HasPrefix(r.full, e.Text) {
+			a.showRevision(r, r.full, e.Text, false, interimHold)
+			return
+		}
+		if !r.until.IsZero() && strings.HasPrefix(e.Text, r.full) {
+			r.full = e.Text
+			r.revision.after = e.Text
+			a.draft.Set(r.revision)
+			return
+		}
 	case "editing":
+		r.raw = e.Text
+		if r.Mode == "edit" {
+			a.showRevision(r, "", r.Selection, false, 0)
+		}
 		a.stage.Set("正在整理…")
 		return
 	case "preview":
 		r.cloud = e.Text
+		from := r.raw
+		if r.Mode == "edit" {
+			from = r.Selection
+		}
+		a.showRevision(r, from, e.Text, true, 0)
+		return
 	case "offline":
 		r.cloud = ""
 		r.offline = true
@@ -243,15 +281,7 @@ func (a *app) handle(r *round, e Event) {
 	default:
 		return
 	}
-	r.full = e.Text
-	a.renderDraft(r)
-}
-func (a *app) renderDraft(r *round) {
-	text := []rune(r.full)
-	if !r.expanded && len(text) > 50 {
-		text = append([]rune("…"), text[len(text)-50:]...)
-	}
-	a.draft.Set(string(text))
+	a.showRevision(r, "", e.Text, false, 0)
 }
 func (a *app) useLocal() {
 	r := a.round
@@ -269,8 +299,7 @@ func (a *app) commit(r *round, text string, local bool) {
 	a.canLocal.Set(false)
 	a.canRetry.Set(false)
 	r.result = text
-	r.full = text
-	a.draft.Set(text)
+	a.showFinal(r, text)
 	now := focus(r.Mode == "edit")
 	if now.id == "" || now.blocked || now != r.target || r.Mode == "dictate" && now.has || !paste(text, a.main) {
 		a.stage.Set("请复制到目标位置")
@@ -296,7 +325,7 @@ func (a *app) commit(r *round, text string, local bool) {
 					return
 				}
 				go a.cl.End(r.ID, "applied")
-				a.close()
+				a.pasted(r)
 			})
 		})
 		return
@@ -304,7 +333,7 @@ func (a *app) commit(r *round, text string, local bool) {
 	if !local {
 		go a.cl.End(r.ID, "applied")
 	}
-	a.close()
+	a.pasted(r)
 }
 func paste(text string, w *mygo.Window) bool {
 	cb := mygo.Clipboard
@@ -339,7 +368,7 @@ func (a *app) copyResult() {
 }
 func (a *app) dismiss() {
 	if r := a.round; r != nil {
-		if r.result == "" || !a.canCopy.Peek() {
+		if !r.applied && (r.result == "" || !a.canCopy.Peek()) {
 			go a.cl.End(r.ID, "cancel")
 		}
 		a.close()
@@ -353,8 +382,13 @@ func (a *app) close() {
 	}
 	r.cancel()
 	r.finish()
+	bounds := a.panel.Bounds()
+	if r.expanded {
+		bounds.Y += bounds.Height - 178
+	}
+	a.placement = &bounds
 	a.panel.Hide()
-	a.draft.Set("")
+	a.draft.Set(revision{})
 	a.save()
 }
 
@@ -375,5 +409,6 @@ func (a *app) togglePanel() {
 	b.Y += b.Height - h
 	b.Height = h
 	a.panel.SetBounds(b)
-	a.renderDraft(r)
+	r.revision.expanded = r.expanded
+	a.draft.Set(r.revision)
 }

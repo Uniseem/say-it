@@ -34,9 +34,11 @@ Check for password, secure and other sensitive fields before reading the selecti
 
 ![Recording, voice editing, server delay and copy fallback in the same overlay](overlay.svg)
 
-Center the overlay slightly above the bottom of the active display's usable area, clear of the Dock or taskbar. Keep its bottom edge fixed. Show a level indicator and elapsed time. Grow upward to three or four lines, fade older text at the top and follow new speech. Expand to review the full transcript. Manual scrolling pauses following until the user returns to the latest text. Neither expansion nor the [style and format menus](writing-preferences.md) take input focus.
+Center the overlay slightly above the bottom of the active display's usable area, clear of the Dock or taskbar. Drag the header grip to reposition it. Keep that position for later recordings on the same display during this run. Expansion keeps the bottom edge fixed. Show a level indicator and elapsed time. Grow upward to three or four lines, fade older text at the top and follow new speech. Expand to review the full transcript. Manual scrolling pauses following until the user returns to the latest text. Neither expansion nor the [style and format menus](writing-preferences.md) take input focus.
 
 One passage can change twice. [TinyASR](https://github.com/dkaraush/tinyasr) displays tentative local text. Server ASR corrects the same span. LLM editing refines it again. Increase contrast as the text settles and animate only changed spans. Coalesce rapid updates and skip unchanged transitions. Never delay insertion for animation.
+
+During a revision, strike through removed text in red and highlight inserted text in green. Match whole grapheme clusters and keep unchanged text in place where possible. Compare edit results against the original selection. Leave the unprocessed suffix dim while output streams. Use a 175 ms cubic Bézier transition with control points (0.22, 0.05) and (0.14, 1). Clear interim highlights after 420 ms and final highlights after 720 ms. Only the clean result reaches the clipboard, target field and history.
 
 Keep the transcript in one place. Use the footer for the current status and the relevant action. While recording, the footer shows the waveform, elapsed time, style, format and expansion control. Replace the waveform with a progress indicator after stop. Show status in text as well as color.
 
