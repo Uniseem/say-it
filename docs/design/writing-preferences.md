@@ -11,7 +11,7 @@ This design covers the controls and settings used in a [dictation session](dicta
 | Active style and format | Two independent menus in the overlay | This device, including the current recording |
 | Custom styles | Settings, also accessible through **Manage styles** | Account, with history per style |
 | Global preferences | One multiline field in Settings | Account, with version history |
-| Personal vocabulary | Vocabulary editor or background learning | Account, with conflicts checked per entry |
+| [Personal vocabulary](vocabulary.md) | Vocabulary editor or background learning | Account, with conflicts checked per entry |
 | Trigger mode, shortcut and microphone | Setup or Settings | This device |
 
 The overlay lists presets and custom styles together. A selection takes effect without opening Settings, pausing capture or moving the insertion point. Remember both selections locally. Changing the active style on a Mac leaves the Windows selection intact.
