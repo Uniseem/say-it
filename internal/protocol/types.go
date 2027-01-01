@@ -39,7 +39,10 @@ func (s Start) Validate() error {
 	return nil
 }
 
-type Event struct{ Kind, Text string }
+type Event struct {
+	Kind, Text string
+	Source     string `json:",omitempty"`
+}
 type Record struct {
 	Start
 	Raw, Text, Outcome     string

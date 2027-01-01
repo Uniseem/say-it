@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -131,7 +132,11 @@ func TestRewriteInputsAndRevision(t *testing.T) {
 		if !strings.Contains(msg, "Gitea") || strings.Contains(msg, "disabled") || strings.Contains(msg, "selected_text") != strings.Contains(msg, "spoken_instruction") {
 			t.Error("unexpected prompt")
 		}
-		for _, s := range []string{"[[REV", "ISE]]", "Gitea"} {
+		chunks := []string{"[[REV", "ISE]]", "Gitea"}
+		if strings.Contains(msg, "selected_text") {
+			chunks = []string{"Gitea"}
+		}
+		for _, s := range chunks {
 			fmt.Fprintf(w, "data: %s\n\n", encode(M{"choices": []M{{"delta": M{"content": s}, "finish_reason": "stop"}}}))
 		}
 	}))
@@ -150,5 +155,31 @@ func TestRewriteInputsAndRevision(t *testing.T) {
 		if result != "Gitea" || e != nil {
 			t.Fatal(result, e)
 		}
+	}
+}
+
+func TestAmbiguousContinuation(t *testing.T) {
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Messages []struct{ Content string } }
+		json.NewDecoder(r.Body).Decode(&payload)
+		var fields map[string]any
+		json.Unmarshal([]byte(payload.Messages[1].Content), &fields)
+		if calls.Add(1) == 1 && fields["new_speech"] != "改到杭州。" {
+			t.Error("missing speech boundary")
+		}
+		fmt.Fprintf(w, "data: %s\n\n", encode(M{"choices": []M{{"delta": M{"content": "改在杭州开会。"}, "finish_reason": "stop"}}}))
+	}))
+	defer ts.Close()
+	got, err := rewrite(t.Context(), models{Base: ts.URL}, Settings{}, Start{Mode: "dictate"}, "在上海开会。改到杭州。", "在上海开会。", "在上海开会。", func(k, text string) {
+		if text != "改在杭州开会。" {
+			t.Errorf("ambiguous draft escaped: %s", text)
+		}
+	})
+	if calls.Load() != 2 || got != "改在杭州开会。" || err != nil {
+		t.Fatal(calls.Load(), got, err)
+	}
+	if text, ok := joinDraft("在杭州开会。", "[[APPEND]]带上资料。", true); !ok || text != "在杭州开会。带上资料。" {
+		t.Error(text)
 	}
 }

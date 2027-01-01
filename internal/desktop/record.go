@@ -222,6 +222,15 @@ func (a *app) stop() {
 	}
 	a.stage.Set("正在识别…")
 }
+
+// The ASR stream always contains the raw prefix, even after the editor has
+// replaced it. Only append the suffix that follows the accepted source.
+func (r *round) transcript() string {
+	if tail, ok := strings.CutPrefix(r.raw, r.acceptedSource); ok {
+		return r.acceptedText + tail
+	}
+	return r.raw
+}
 func (a *app) handle(r *round, e Event) {
 	switch e.Kind {
 	case "local":
@@ -229,8 +238,15 @@ func (a *app) handle(r *round, e Event) {
 		if r.cloud != "" || r.local == "" {
 			return
 		}
+	case "segment":
+		before := r.transcript()
+		r.acceptedSource, r.acceptedText = e.Source, e.Text
+		r.cloud = r.transcript()
+		a.showRevision(r, before, r.cloud, false, finalHold)
+		return
 	case "asr":
 		r.raw = e.Text
+		e.Text = r.transcript()
 		r.cloud = e.Text
 		if r.full != "" && !strings.HasPrefix(e.Text, r.full) && !strings.HasPrefix(r.full, e.Text) {
 			a.showRevision(r, r.full, e.Text, false, interimHold)
@@ -251,13 +267,14 @@ func (a *app) handle(r *round, e Event) {
 		return
 	case "preview":
 		r.cloud = e.Text
-		from := r.raw
+		from := r.transcript()
 		if r.Mode == "edit" {
 			from = r.Selection
 		}
 		a.showRevision(r, from, e.Text, true, 0)
 		return
 	case "offline":
+		r.acceptedSource, r.acceptedText = "", ""
 		r.cloud = ""
 		r.offline = true
 		a.message.Set(e.Text)

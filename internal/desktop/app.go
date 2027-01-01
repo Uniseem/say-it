@@ -51,10 +51,11 @@ type app struct {
 	round                                                                                     *round
 }
 type round struct {
-	raw           string
-	revision      revision
-	until, hideAt time.Time
-	applied       bool
+	acceptedSource, acceptedText string
+	raw                          string
+	revision                     revision
+	until, hideAt                time.Time
+	applied                      bool
 	Start
 	target               target
 	start, stopped       time.Time

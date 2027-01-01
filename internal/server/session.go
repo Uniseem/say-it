@@ -34,15 +34,16 @@ func (a *API) speech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var writeMu sync.Mutex
-	send := func(kind, txt string) {
+	publish := func(ev Event) {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		c, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if wsjson.Write(c, conn, Event{Kind: kind, Text: txt}) != nil {
+		if wsjson.Write(c, conn, ev) != nil {
 			stop()
 		}
 	}
+	send := func(kind, txt string) { publish(Event{Kind: kind, Text: txt}) }
 	a.mu.Lock()
 	if old, ok := a.pending[s.ID]; ok {
 		a.mu.Unlock()
@@ -255,6 +256,9 @@ func (a *API) speech(w http.ResponseWriter, r *http.Request) {
 			}
 			source = base
 			prior = res.text
+			if complete == "" || source != complete {
+				publish(Event{Kind: "segment", Text: prior, Source: source})
+			}
 			if latest != source {
 				launch(latest)
 				continue

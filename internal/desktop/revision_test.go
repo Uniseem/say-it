@@ -71,3 +71,14 @@ func TestOverlayDragAndSettle(t *testing.T) {
 		t.Fatalf("did not settle: %v", tt.Texts())
 	}
 }
+
+func TestCorrectedPrefixSurvivesNewSpeech(t *testing.T) {
+	r := round{acceptedSource: "周三开会。改成周四。", acceptedText: "周四开会。", raw: "周三开会。改成周四。带上资料。"}
+	if got := r.transcript(); got != "周四开会。带上资料。" {
+		t.Fatal(got)
+	}
+	r.raw = "另一条识别结果。"
+	if got := r.transcript(); got != r.raw {
+		t.Fatal(got)
+	}
+}

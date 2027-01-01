@@ -182,7 +182,7 @@ func (a *app) showRevision(r *round, from, to string, partial bool, hold time.Du
 	a.draft.Set(r.revision)
 }
 func (a *app) showFinal(r *round, text string) {
-	from := r.raw
+	from := r.transcript()
 	if r.Mode == "edit" {
 		from = r.Selection
 	}
