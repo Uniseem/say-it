@@ -2,8 +2,10 @@
 
 [English](README.md) · 简体中文
 
-仓库目前包含项目文档和协作说明，尚无可构建或运行的应用。
+Say It 是面向 macOS 和 Windows 的开源、自托管语音输入项目。设计方案采用本地 TinyASR 实时预览，由服务端完成语音识别和文本整理。项目处于设计阶段，尚无可构建或运行的应用。
 
+- [桌面语音输入与转录](docs/zh/design/dictation.md)
+- [写作风格、输出格式与多设备同步](docs/zh/design/writing-preferences.md)
 - [文档索引](docs/zh/README.md)
 - [协作、双仓推送与发版规则](AGENTS.md)
 

@@ -4,6 +4,11 @@ English · [简体中文](zh/README.md)
 
 See the [project overview](../README.md) for repository status and [AGENTS.md](../AGENTS.md) for contribution and release rules.
 
+## Product design
+
+- [Desktop dictation and transcription](design/dictation.md) covers shortcuts, the overlay, streaming, recovery, incremental editing, text history and vocabulary learning.
+- [Writing styles, output formats and sync](design/writing-preferences.md) covers live switching, global preferences, conflict resolution and version history.
+
 ## Where to add documents
 
 Create directories as needed and link each new document from this index.
