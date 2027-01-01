@@ -1,0 +1,17 @@
+# Documentation index
+
+English · [简体中文](zh/README.md)
+
+See the [project overview](../README.md) for repository status and [AGENTS.md](../AGENTS.md) for contribution and release rules.
+
+## Where to add documents
+
+Create directories as needed and link each new document from this index.
+
+| Directory | Contents |
+| --- | --- |
+| `specs/` | Goals, requirements and user-visible behavior |
+| `design/` | Architecture, interfaces and deployment |
+| `adr/` | Architecture decisions, alternatives and consequences |
+| `plans/active/` | Work in progress, in English only |
+| `plans/archive/` | Completed plans, for historical reference only |

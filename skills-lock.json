@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "dsh-prose-standard": {
+      "commit": "9e7a0955611d0ce6ad198b8b750cbb90ee1d120b",
+      "computedHash": "2057f2fea744b478e9205e7d9a80744d2ddd882285dc949821bd741c51f51b0d",
+      "skillPath": ".agents/skills/dsh-prose-standard/SKILL.md",
+      "source": "deepseek-ai/deepseek-harness",
+      "sourceType": "github"
+    },
+    "dsh-trim-cot-leakage": {
+      "commit": "9e7a0955611d0ce6ad198b8b750cbb90ee1d120b",
+      "computedHash": "8f80f9adeb2b032717c43ac2d6a8a4cc5355232d23b729d7adc1d512ab844e25",
+      "skillPath": ".agents/skills/dsh-trim-cot-leakage/SKILL.md",
+      "source": "deepseek-ai/deepseek-harness",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
