@@ -7,7 +7,7 @@
 ## 产品设计
 
 - [桌面听写与语音编辑](design/dictation.md)介绍根据选区自动切换模式、流式处理、中断恢复、安全替换和文本历史。
-- [个人词典与 Agent 增量学习](design/vocabulary.md)介绍词典同步、明确纠错的收录条件和临时 Agent 会话。
+- [个人词典与 Agent 全量复核](design/vocabulary.md)介绍 LLM 全量注入、明确纠错记录的全量复核和 200 条上限。
 - [写作风格、输出格式与多设备同步](design/writing-preferences.md)介绍录音中切换、全局偏好、冲突处理和版本历史。
 
 ## 文档归档位置

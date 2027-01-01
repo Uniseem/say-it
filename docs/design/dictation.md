@@ -21,7 +21,9 @@ One passage can change twice. [TinyASR](https://github.com/dkaraush/tinyasr) dis
 
 ### One shortcut, two modes
 
-At activation, start capture and check the current selection in parallel. Both hold and toggle use the same rule. Lock the mode for this recording. The server uses the same ASR stage and chooses the LLM instructions by mode.
+At activation, start capture and check the current selection in parallel. Both hold and toggle use the same rule. Lock the mode for this recording. Local TinyASR and server ASR use default recognition from audio alone. Never supply prompts, dictionary entries, hotwords or selected text to either recognizer.
+
+The server chooses the LLM instructions by mode. Every request in both modes includes **all enabled entries** from the recording’s pinned [personal dictionary](vocabulary.md), including short segment updates, final edits and retries. Only the LLM uses the dictionary for spelling guidance.
 
 | Selection at activation | Mode | Meaning of speech | Destination |
 | --- | --- | --- | --- |
@@ -79,8 +81,7 @@ flowchart LR
     H -->|Dictate| N[Polish spoken text]
     H -->|Edit| O[Edit selected text]
     P[Selection only in edit mode] --> O
-    Q[Personal dictionary] -.->|If supported| F
-    Q --> I[LLM]
+    Q[All enabled dictionary entries] --> I[LLM]
     N --> I
     O --> I
     I --> D
@@ -120,7 +121,7 @@ For example, if segments 1 and 2 have been edited, 3 is stable and 4 is still fo
 
 If “meet at three” is followed by “actually, four”, revise the earlier time and suppress the correction phrase. Preserve the original ASR text. Discard results based on superseded transcript revisions or style selections. At stop, finalize ASR, edit the remaining range and check the entire result for corrections, repeated boundaries and consistent formatting. Return only required changes. Wait for complete coverage before insertion.
 
-Model context limits need an explicit overflow policy. Never silently discard earlier speech or present a truncated result as complete.
+If the full dictionary and required context do not fit, report the limit and preserve the source. Never silently truncate the dictionary, earlier speech or selected text.
 
 ### Streaming replacements in the overlay
 
@@ -133,7 +134,7 @@ Keep separate local, ASR and edited text per segment. Track its ID, ASR revision
 
 ## Privacy and text history
 
-Live requests use the current speech, personal dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. Send that passage only to the editing stage of the live pipeline. Verify it locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
+The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. Send that passage only to the editing stage of the live pipeline. Verify it locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
 
 - **Memory only.** Keep audio, upload retries and local previews out of persistent storage on client and server, including temporary files, request logs and durable queues. Release audio as recognition completes or the session is discarded. External providers receive the data needed for their stage. Their retention policies are separate from Say It's.
 - **Text history.** Store the owner, session ID, time, duration, mode, raw ASR text, final LLM text, effective settings and application outcome. Distinguish a generated result from a successfully applied edit. Keep failed or incomplete results out of learning.
