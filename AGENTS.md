@@ -4,7 +4,7 @@ These rules apply throughout `Uniseem/say-it`. Put module-specific commands and 
 
 ## Project context
 
-Start with the [README](README.md) and [documentation index](docs/README.md). Read only the specifications, designs, decisions and active plans relevant to the task. The project has no application code or build system yet. Document working build and test commands when introducing them.
+Start with the [README](README.md) and [documentation index](docs/README.md). Read only the specifications, designs, decisions and active plans relevant to the task. Use Go for the server and the native MyGo desktop. Keep the React and Astryx console under `web/`. Run `make test` for the console, vet and offline Go tests. See the README for native builds and optional metered tests.
 
 ## Language and documentation
 

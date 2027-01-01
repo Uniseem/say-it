@@ -2,7 +2,39 @@
 
 [English](README.md) · 简体中文
 
-Say It 是面向 macOS 和 Windows 的开源、自托管语音输入项目。同一快捷键既能在光标处听写，也能用语音修改选中文字。设计方案采用本地 TinyASR 实时预览，由服务端完成语音识别和文本编辑。项目处于设计阶段，尚无可构建或运行的应用。
+Say It 是面向 macOS 和 Windows 的开源、自托管语音输入项目。同一快捷键既能在光标处听写，也能用语音修改选中文字。Go 桌面端使用 MyGo，在本地运行 TinyASR 预览。Go 服务端内置 React 和 Astryx 管理后台，连接两个模型。千问 Qwen-Audio-4 负责转录，另一个语言模型负责整理文字或按口述指令修改选区。
+
+## 运行开发版
+
+安装 Go 1.27.5、Node.js 22.13 或更高版本、npm 和 Make。在仓库根目录执行以下命令。
+
+```sh
+make server
+./build/say-it-server -data .runtime/data
+```
+
+打开[本机管理后台](http://127.0.0.1:8790)，在开放外部访问前设好实例密码。为两个 ASR 接口配置同一份百炼密钥，再填写一个 Chat Completions 接口地址、模型名和密钥。测试连接使用合成请求，可能产生费用。桌面端只需要服务地址和密码。
+
+服务默认只监听本机。可通过 `-listen`、`-cert` 和 `-key` 启用 HTTPS，也可以用 TLS 反向代理转发 HTTP 和 WebSocket。请保护数据目录和备份。SQLite 中明文保存模型密钥，登录密码只保存 bcrypt 校验值。文本历史包含选区、口述指令和整理结果，默认保留七天。应用只在内存中缓存音频。外部模型服务会收到推理所需的数据，留存方式取决于服务商。
+
+## 桌面端
+
+安装 Rust、Cargo 和平台原生构建工具。构建脚本会下载[固定版本的 TinyASR 源码和模型](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31)，核对 Git 对象 ID 并编译动态库。随附的本地模型覆盖简体中文、繁体中文、英语、俄语和乌克兰语。
+
+- **macOS** 在安装了 Xcode 命令行工具的 Mac 上执行 `make mac`，打开 `build/Say It.app`。开发版使用本机临时签名。
+- **Windows** 安装 Rust MSVC 工具链和 C++ 构建工具，在 PowerShell 中运行 `./scripts/build-windows.ps1`。保留 `build/sayit.exe` 旁的 `build/models` 目录。仅交叉编译 Go 可执行文件不包含本地预览动态库。
+
+登录后选择麦克风和快捷键，授权并启用录音。默认按住 Option/Alt + Shift + 空格说话，关闭按住模式后按一次开始、再按一次结束。Esc 取消。先选中文字再说话即可修改选区。悬浮窗流式更新，成稿后一次粘贴。目标变化或无法确认时可以手动复制。只有普通听写在云端延迟或失败时提供手动插入本地结果的按钮。
+
+单次录音最长五分钟。实时流中断后，桌面端继续在内存保留整段音频，结束后重新上传。服务端在低音量处切分，每段 FLAC 最长 50 秒。长段被拒收或返回不完整时，可以把失败段再切短重试一次。详见[接口实测与限制](docs/zh/design/qwen-validation.md)。
+
+## 词典复核和测试
+
+在服务端安装支持临时会话和隔离动态工具的 Codex CLI。每十次确认应用的选区修改启动一次独立复核。配置的 LLM 还需支持 Responses API 工具调用。运行环境或模型不兼容时队列等待，手动词典仍可使用。普通听写和仅复制的结果不参与复核。
+
+执行 `make test` 构建后台并运行离线模型测试。支持竞态检测的平台可执行 `go test -race ./...`。在线合成测试会产生费用。执行 `make models` 后，通过环境变量 `SAYIT_LIVE_KEY` 提供百炼密钥，再运行 `go test -count=1 -v ./internal/asr ./internal/server`。测试覆盖本地预览、语音合成、实时与文件识别、千问 Plus 和 Codex CLI，不涉及真实麦克风和其他应用的输入框。
+
+## 设计文档
 
 - [单人自托管服务与模型配置](docs/zh/design/server.md)
 - [桌面听写与语音编辑](docs/zh/design/dictation.md)

@@ -33,3 +33,17 @@ Only the 12.16 s case simulated capture in parallel with the interrupted upload.
 Use 50 s as a starting point for file recovery. The split fixture used fresh synthesis and deliberate pauses. It demonstrates repeatability on that block, not an accuracy guarantee for arbitrary cuts. The long file failure was observed on repetitive audio. Its cause remains unverified.
 
 The tests covered ASR endpoints and simulated interruptions. Desktop microphones, TinyASR, the self-hosted relay, LLM integration, cancellation races and insertion into real applications still require end-to-end testing.
+
+## Go client and server checks
+
+The development build used synthetic Mandarin, local TinyASR, the Go WebSocket service and Qwen Plus. The following timings come from one run with Go's race detector enabled. They include speech playback at real-time speed, starting with the first PCM frame. They exclude local model loading, microphone startup and the final paste.
+
+| Case | Observed result |
+| --- | --- |
+| Normal streaming | First local text at 329 ms. Final text at 4.43 s. |
+| Disconnect 1.6 s into the stream | First local text at 320 ms. The client continued accepting audio and recovered the entire recording at stop. Final text at 5.12 s. Both paths produced “明天下午4点开会。” |
+| 60 s of audio with speech at the beginning and after 50 s | Both parts survived file recognition in order. One earlier request received HTTP 400. The server now retries rejected or incomplete long parts once. A simulated rejection verified the shorter retry, and subsequent live runs passed. |
+| 300 s transport and codec checks | A local WebSocket test double received the complete 9,600,000-byte recording after interruption. Decoded FLAC samples matched the input exactly. These tests did not call the provider. |
+| Spelling and learning | A clear spelling instruction changed “Git Tea” to “Gitea”. Replaying an ASR error with “JITEA” produced “Jitea” without a dictionary and “Gitea” with a matching entry. In a separate batch with nine tone changes and one spelling correction, Codex CLI proposed only “Gitea”. |
+
+The Go tests use generated audio and synthetic selections. They do not establish microphone quality, global shortcut behavior or paste compatibility across native applications.

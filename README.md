@@ -2,7 +2,39 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Say It is an open-source, self-hosted dictation project for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The design combines local TinyASR previews with server-side recognition and editing. This repository contains the design documents. There is no runnable application yet.
+Say It is an open-source, self-hosted dictation project for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The Go desktop client uses MyGo and runs TinyASR locally. The Go server serves the React and Astryx console and connects to two models. Qwen-Audio-4 transcribes audio. A separate language model edits the transcript or applies a spoken instruction to the selection.
+
+## Run the development build
+
+Install Go 1.27.5, Node.js 22.13 or later with npm, and Make. Run these commands from the repository root.
+
+```sh
+make server
+./build/say-it-server -data .runtime/data
+```
+
+Open [the local console](http://127.0.0.1:8790) and set the instance password before exposing the service. Configure a Model Studio key for both ASR endpoints and one Chat Completions endpoint, model ID and key. The connection check uses synthetic requests that may incur charges. The desktop needs only the server address and password.
+
+The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for HTTPS, or forward HTTP and WebSocket traffic through a TLS reverse proxy. Protect the data directory and its backups. SQLite stores model credentials in plaintext, a bcrypt password verifier and text history, including selections and spoken instructions. Text expires after seven days by default. The application buffers audio in memory. External providers receive the data needed for inference and have their own retention policies.
+
+## Desktop
+
+Install Rust with Cargo and the native platform build tools. The build fetches the [pinned TinyASR source and model packs](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31), checks Git blob IDs and builds the native library. The included packs cover Simplified and Traditional Chinese, English, Russian and Ukrainian.
+
+- **macOS** — Run `make mac` on a Mac with Xcode Command Line Tools. Open `build/Say It.app`. This is an ad hoc signed development build.
+- **Windows** — Run `./scripts/build-windows.ps1` in PowerShell with the Rust MSVC toolchain and C++ build tools. Keep `build/models` beside `build/sayit.exe`. A cross-compiled Go executable alone lacks the local preview library.
+
+Sign in, select a microphone and shortcut, then enable recording. The default is hold Option/Alt + Shift + Space. Turn off hold mode to toggle recording. Press Escape to cancel. Select text first to edit it. The overlay streams corrections and pastes the final result once. If the target changes or cannot be verified, use Copy. The local insertion button is available only for delayed or failed dictation.
+
+A single session lasts up to five minutes. If streaming fails, the client retains the full recording in memory until stop and resends it. The server sends FLAC parts of at most 50 seconds, cutting near quiet intervals. A rejected or incomplete long part can be retried once in shorter pieces. See [measurements and limitations](docs/design/qwen-validation.md).
+
+## Dictionary review and checks
+
+Install a Codex CLI with app-server support for ephemeral threads and isolated dynamic tools on the server. Every ten confirmed selection edits start a new review. The configured LLM must also accept Responses API tool calls. With an incompatible runtime or model the queue waits, and manual terms still work. Ordinary dictation and copy-only results never enter the queue.
+
+Run `make test` for offline model tests and the console build. Run `go test -race ./...` on a supported host. For optional, billable synthetic tests, run `make models` and provide a Model Studio key through `SAYIT_LIVE_KEY` in the environment, then run `go test -count=1 -v ./internal/asr ./internal/server`. These tests use local preview, TTS, real-time and file ASR, Qwen Plus and Codex CLI. They do not exercise a physical microphone or another application's input field.
+
+## Design documents
 
 - [Single-user server and model setup](docs/design/server.md)
 - [Desktop dictation and voice editing](docs/design/dictation.md)

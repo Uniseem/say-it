@@ -14,3 +14,12 @@ Thumbs.db
 # Restore local skills from skills-lock.json.
 .agents/skills/
 .claude/skills/
+
+build/
+dist/
+.runtime/
+*.sqlite*
+web/node_modules/
+!web/dist/
+web/dist/*
+!web/dist/.keep
