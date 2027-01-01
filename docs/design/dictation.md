@@ -2,7 +2,7 @@
 
 English · [简体中文](../zh/design/dictation.md)
 
-Say It is an open-source, self-hosted dictation project for macOS and Windows. This document describes intended behavior. The desktop client captures speech and previews text. The self-hosted server coordinates two independently configurable stages, automatic speech recognition (ASR) and language model (LLM) editing. Operators can use self-hosted models or configured external providers. Say It requires no vendor-operated account or subscription.
+Say It is an open-source, self-hosted dictation project for macOS and Windows. This document describes intended behavior. The desktop client captures speech and previews text. The owner configures one speech recognition model (ASR) and one language model (LLM) on the [single-user server](server.md). Say It requires no vendor-operated account or subscription.
 
 ## From shortcut to insertion
 
@@ -13,15 +13,53 @@ First-run setup explains microphone access, shortcut and insertion permissions, 
 | Hold | Press to record, release to submit | Hold the first key, press and hold the second, then release the second to submit |
 | Toggle | Tap to start, tap again to submit | Hold the first key and tap the second to start. Repeat the chord to submit |
 
-Reject standalone letters, digits and common modifiers such as Shift. Offer only supported single keys on each platform. Start capture on the activation event, even if the network connection is pending. Escape during capture or processing cancels the session, stops retries, discards temporary buffers and prevents late results from reaching the input field.
+Reject standalone letters, digits and common modifiers such as Shift. Offer only supported single keys on each platform. Check for a sensitive field first. Once allowed, capture immediately without waiting for a network connection. Escape during capture or processing cancels the session, stops retries, discards temporary buffers and prevents late results from reaching the input field.
+
+## Recording and the overlay
+
+### One operation at a time
+
+The desktop accepts a new recording only after the current one ends. Capture, upload, recognition and editing may overlap **within** an operation. Ignore new start requests during processing, reconnects or retries. Never queue keystrokes. The active stop gesture and Escape still work. Release the slot after a single insertion, cancellation, terminal failure or transfer to a copy-only result. A late response cannot take the slot back.
+
+Check for password, secure and other sensitive fields before reading the selection, opening the microphone or uploading anything. Refuse the shortcut there. Recheck on focus changes and immediately before insertion, including local insertion and **Paste last dictation**. If a sensitive target gains focus, cancel active capture and processing without writing anything. If the platform cannot establish whether a focused field is secure, do not read or write that field.
+
+### Microphone and duration
+
+- Choose the system default or a specific microphone. Show live levels during setup and capture. Detect unplugged devices, Bluetooth route changes, revoked permission and busy devices. Show the interruption, preserve captured audio in memory for the active session and let the user retry or finish the captured part. Never silently record from another device.
+- Offer independently switchable start and stop sounds and optional playback ducking. Restore the previous playback level on every exit, including failures.
+- Warn on prolonged silence. If voice activity detection finds no speech, stop without insertion or an LLM call. Cancel any open ASR task.
+- Limit each recording to **5 minutes**. Show remaining time near the limit and stop capture at **05:00**. Submit the buffered tail through normal finalization. Releasing the shortcut afterwards cannot submit twice.
+
+### Overlay states
+
+![Recording, voice editing, server delay and copy fallback in the same overlay](overlay.svg)
 
 Center the overlay slightly above the bottom of the active display's usable area, clear of the Dock or taskbar. Keep its bottom edge fixed. Show a level indicator and elapsed time. Grow upward to three or four lines, fade older text at the top and follow new speech. Expand to review the full transcript. Manual scrolling pauses following until the user returns to the latest text. Neither expansion nor the [style and format menus](writing-preferences.md) take input focus.
 
 One passage can change twice. [TinyASR](https://github.com/dkaraush/tinyasr) displays tentative local text. Server ASR corrects the same span. LLM editing refines it again. Increase contrast as the text settles and animate only changed spans. Coalesce rapid updates and skip unchanged transitions. Never delay insertion for animation.
 
-### One shortcut, two modes
+Keep the transcript in one place. Use the footer for the current status and the relevant action. While recording, the footer shows the waveform, elapsed time, style, format and expansion control. Replace the waveform with a progress indicator after stop. Show status in text as well as color.
 
-At activation, start capture and check the current selection in parallel. Both hold and toggle use the same rule. Lock the mode for this recording. Local TinyASR and server ASR use default recognition from audio alone. Never supply prompts, dictionary entries, hotwords or selected text to either recognizer.
+| State | Overlay feedback and action |
+| --- | --- |
+| Loading TinyASR or checking the microphone | Show setup progress. If access fails, offer microphone settings. |
+| Recording or editing | Show live text, the selection excerpt in Edit, a silence warning or a countdown as needed. |
+| Reconnecting | Keep local text visible and indicate that buffered speech awaits upload. |
+| Recognizing or editing after stop | Identify the pending stage. Offer cancellation and, for delayed dictation, **Insert local text**. |
+| Server unavailable or model error | Explain which stage failed. Offer same-model retry, cancel and any safe local result. |
+| Missing focus, changed selection or uncertain insertion | Keep the result with **Copy** and **Close**. Never retry insertion automatically. |
+
+### Manual local insertion and cancellation
+
+Keep the complete TinyASR transcript in memory even when the overlay displays newer cloud text. In ordinary dictation, once recording has stopped, reveal **Insert local text** if the server stalls or fails and local text exists. Start testing with **3 seconds without progress**. Only a mouse click on that button selects it. No timer, shortcut or failure may choose it automatically. Edit mode never pastes a spoken editing command over the original selection.
+
+1. Let the first accepted terminal action win. A local click immediately invalidates all cloud output for that operation. Stop upload, replay, retries and queued work. Ignore late packets and disable the button if cloud insertion already won.
+2. Send a cancellation for the operation ID. The server cancels every active ASR stream and LLM generation for that operation, interrupts local workers and closes upstream connections. Use the provider's abort API when available. On disconnection, cancel server work on loss of the client lease and resend pending cancellation on reconnect. Provider-side termination cannot be guaranteed without acknowledgement.
+3. Without waiting for remote confirmation, verify the original dictation target and paste the **local text once**. If the target is uncertain, offer Copy. Release buffers and unblock the next recording. Never replace this result later, retain it as a cloud transcript or count it as an edit.
+
+## One shortcut, two modes
+
+After the sensitive-field check, inspect the selection while buffering initial speech locally. Do not upload until the mode and selection length checks pass. Both hold and toggle use the same rule. Lock the mode for this recording. Local TinyASR and server ASR use default recognition from audio alone. Never supply prompts, dictionary entries, hotwords or selected text to either recognizer.
 
 The server chooses the LLM instructions by mode. Every request in both modes includes **all enabled entries** from the recording’s pinned [personal dictionary](vocabulary.md), including short segment updates, final edits and retries. Only the LLM uses the dictionary for spelling guidance.
 
@@ -33,6 +71,8 @@ The server chooses the LLM instructions by mode. Every request in both modes inc
 If a control reports a selection but cannot expose its text, explain the limitation and leave the selection untouched. Never fetch the entire field or simulate Copy to discover a selection. If the selection state is uncertain, do not overwrite text automatically.
 
 ### Voice editing
+
+Limit selected input to **2,000 characters**. Count user-perceived characters (Unicode grapheme clusters), including whitespace. Enforce the limit on client and server. If exceeded, discard the tentative audio buffer, keep the selection untouched and ask the user to select a shorter passage. Never truncate or upload the oversized selection. The limit applies to the selected source, not to dictation length or translation output.
 
 1. Capture only the selected text and keep a temporary local reference to the target control and range. Show **Editing**, a preview of the selection and the spoken instruction in the overlay.
 2. Send the full selected text to the self-hosted server as `selected_text` with the edit session ID. Stream audio separately. The server waits for the selection and the transcribed instruction before calling the editing LLM. Preview its response in the overlay. The final edit must reflect the entire instruction, including late corrections.
@@ -51,7 +91,7 @@ The desktop sends the exact selection at activation, preserving whitespace and l
 }
 ```
 
-The server joins the selection and the ASR stream by authenticated user and session ID. It supplies `selected_text`, the transcribed command in `asr_text`, the editing instructions, writing settings and all enabled dictionary entries to the configured LLM. The model returns the replacement in `llm_text`. Every retry uses the original selection. If the selection is missing or cannot be bound to this session, keep the original text intact and report the error. Never fall back to dictating the command.
+The server joins the selection and the ASR stream by authenticated connection and session ID. It supplies `selected_text`, the transcribed command in `asr_text`, the editing instructions, writing settings and all enabled dictionary entries to the configured LLM. The model returns the replacement in `llm_text`. Every retry uses the original selection. If the selection is missing or cannot be bound to this session, keep the original text intact and report the error. Never fall back to dictating the command.
 
 In `dictate` mode the client omits `selected_text`. Neither ASR stage gets the selection. Selection bounds, control identifiers and surrounding text stay out of the upload.
 
@@ -80,7 +120,11 @@ In dictation mode, recording can start without a text field. When the user relea
 | No field has focus at stop, or focus changes while waiting | Show the result in the same overlay. Clicking a field later never triggers automatic insertion. |
 | The target is uncertain, insertion fails or success is unclear | Offer to copy the result. Never retry blindly and risk duplicate input. |
 
-If a selection appears after dictation starts, keep dictation mode and offer **Copy** instead of overwriting it. Keep the final text visible and indicate whether there was no input field, focus changed or insertion could not be confirmed. Only **Copy** writes the displayed result to the clipboard. **Close** or Escape dismisses the result and keeps completed text history. An optional **Paste last dictation** shortcut inserts only on explicit activation into the field focused at that time.
+If a selection appears after dictation starts, keep dictation mode and offer **Copy** instead of overwriting it. Keep the final text visible and indicate whether there was no input field, focus changed or insertion could not be confirmed. Only **Copy** deliberately leaves the result on the clipboard. **Close** or Escape dismisses the result and keeps completed text history. An optional **Paste last dictation** shortcut inserts only on explicit activation into the field focused at that time.
+
+### Paste and undo
+
+Perform one ordinary paste for either insertion or replacement. Keep undo and redo with the target application and operating system. Say It has no undo stack or undo shortcut. Preserve line breaks and indentation. If paste requires a temporary clipboard change, keep restoration data local and transient, restore only if the clipboard still holds Say It’s temporary value, and never include prior contents in model context or history. Offer Copy if safe paste is unavailable.
 
 ## Streaming and recovery
 
@@ -89,6 +133,9 @@ flowchart LR
     A[Microphone] --> B[Memory buffer]
     B --> C[TinyASR]
     C --> D[Overlay]
+    C --> S[Local transcript in memory]
+    S -->|Manual dictation click| T[Cancel ASR and LLM]
+    T --> K
     B --> E[Upload queue]
     E --> F[Server ASR]
     F --> D
@@ -103,26 +150,28 @@ flowchart LR
     O --> I
     I --> D
     I --> J[Final text]
-    J --> K{Target valid for this mode}
+    J --> U{Cloud result still valid}
+    U -->|Yes| K{Target still valid}
+    U -->|No| V[Discard late result]
     K -->|Yes| L[Insert or replace once]
     K -->|No| M[Show result with Copy]
     L -->|Failed or uncertain| M
 ```
 
-Start local preview and upload in parallel with capture. Forward ASR and LLM deltas to the overlay as they arrive whenever the endpoint supports streaming. Batch-only endpoints return completed segments while other stages continue. Keep transmission, recognition and editing boundaries independent.
+Start local preview with capture and stream audio in parallel as soon as the mode and selection checks pass. Forward ASR and LLM deltas to the overlay as they arrive whenever the endpoint supports streaming. Batch-only endpoints return completed segments while other stages continue. Keep transmission, recognition and editing boundaries independent.
 
-- **Transport.** Upload from the start. Number chunks within a session. The server deduplicates retries and acknowledges the highest contiguous sequence received. An acknowledgement confirms receipt, not transcription. Retain enough audio in memory to replay unfinished recognition.
+- **Transport.** Send the buffered opening first. Number chunks within a session. The server deduplicates retries and acknowledges the highest contiguous sequence received. An acknowledgement confirms receipt, not transcription. Retain enough audio in memory to replay unfinished recognition.
 - **Recognition.** Stream when the provider supports it. For file-only APIs, assemble bounded segments in memory. Prefer speech pauses near provider duration or size limits. If a hard cut is unavoidable, overlap briefly and reconcile the shared words. Order results by source segment, even when responses arrive out of order.
 - **Dictation.** Send a stable, complete thought to the LLM as soon as it is available. There is no minimum recording duration. Prefer semantic boundaries, then pauses, then a length limit. Timers only regulate request frequency and maximum wait. A pause can close a segment without ending the recording. Flush any remaining text at stop.
 
-Apply the recovery options below to dictation. In edit mode, reconnect and retry without changing the selection. Only the completed replacement can be applied.
+Apply the recovery options below to dictation. In edit mode, reconnect and retry without changing the selection. Only the completed replacement can be applied. All retries use the same configured models.
 
 | Failure | User-visible outcome and recovery |
 | --- | --- |
 | Network interruption | Local preview continues. Reconnect automatically and resend missing chunks. If recognition state is lost, replay the unfinished segment from memory through a new stream or bounded batch request. Respect provider pacing limits. |
-| Recording ends offline | Show pending status. Offer to wait, retry, use the local preview or cancel. Accepting the preview prevents later automatic insertion. |
+| Recording ends offline | Show pending status. Offer to wait, retry, click Insert local text or cancel. Accepting the preview prevents later automatic insertion. |
 | ASR fails | Retry unfinished recognition while audio is available. Never silently omit missing speech. |
-| LLM fails | Keep the ASR text available for retry or explicit insertion. Do not present a partial edit as final. |
+| LLM fails | Keep the ASR text for retry and offer manual local insertion. Do not present a partial edit as final. |
 | Memory limit or process exit | Warn before a buffer fills and offer to finish or use the preview. A process exit loses unprocessed audio. Never spill audio to disk. |
 
 ## Full context and incremental dictation
@@ -142,7 +191,7 @@ If the full dictionary and required context do not fit, report the limit and pre
 
 ### Streaming replacements in the overlay
 
-Keep separate local, ASR and edited text per segment. Track its ID, ASR revision and edit generation. A sentence under LLM revision can coexist with an ASR correction and live local text further down. Only the final result reaches the target application.
+Keep separate local, ASR and edited text per segment. Track its ID, ASR revision and edit generation. A sentence under LLM revision can coexist with an ASR correction and live local text further down. Only the winning result reaches the target application.
 
 - Align stable surrounding text and compare phrases. Replace only the confirmed span and leave the unprocessed suffix visible. Deletions and reordering can shift character offsets. Buffer only spans whose alignment remains ambiguous.
 - For “so our project mainly supports macOS and Windows”, replace “so our project” with “Our project” while the rest stays visible. Never clear the sentence and replay it character by character.
@@ -151,10 +200,10 @@ Keep separate local, ASR and edited text per segment. Track its ID, ASR revision
 
 ## Privacy and text history
 
-The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. The self-hosted server passes the passage to the configured editing LLM, which may be an external provider. Verify the selection locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
+The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. The self-hosted server passes the passage to the configured editing LLM, which may be an external provider. Verify the selection locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents for analysis or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
 
 - **Memory only.** Keep audio, upload retries and local previews out of persistent storage on client and server, including temporary files, request logs and durable queues. Release audio as recognition completes or the session is discarded. External providers receive the data needed for their stage. Their retention policies are separate from Say It's.
-- **Text history.** Store the owner, session ID, time, duration, mode, raw ASR text, final LLM text, effective settings and application outcome. Distinguish a generated result from a successfully applied edit. Keep failed or incomplete results out of learning.
+- **Text history.** Store session ID, completion time, duration, mode, raw ASR text, final LLM text, effective settings and application outcome. Distinguish a generated result from a successfully applied edit. Keep failed or incomplete results out of learning.
 - **Edit history.** Store the selected passage with the spoken instruction and its replacement. Link to the originating record when the client can establish that relationship. Do not read surrounding text to reconstruct it. An edit can refer to text written outside Say It.
 
 After replacement, the client reports the outcome with the same operation ID. Only a confirmed `applied` edit counts toward the [10-edit review](vocabulary.md). The agent receives only the three text fields from each edit in its batch. History links and identifiers stay on the server.
@@ -172,6 +221,12 @@ This example shows the stored edit. The earlier dictation remains intact.
   "outcome": "applied"
 }
 ```
+
+### History and deletion
+
+Store text for **7 days by default** in a FIFO queue ordered by server completion time. Expire oldest records first on a rolling **168-hour** window, even during inactivity. Access and reprocessing do not extend the original expiry. Remove expired text from synchronized copies, search indexes and pending review inputs. No audio survives a session.
+
+Support full-text search, date and mode filters, ASR and final text comparison, before-and-after edits, copying, text-only reprocessing under another style, individual or bulk deletion, clear all and TXT, Markdown or JSON export. For edits, reprocess the saved selection and instruction without applying it to an unrelated field. History actions do not count toward dictionary review. See [batch deletion rules](vocabulary.md).
 
 ## Initial values to test
 
