@@ -6,7 +6,7 @@ Say It is an open-source, self-hosted dictation project for macOS and Windows. T
 
 ## From shortcut to insertion
 
-First-run setup explains microphone access, shortcut and insertion permissions, and when selected text is sent to the server and retained in edit history. Let the user choose a trigger mode, demonstrate it, capture a binding, flag detectable conflicts and run a trial through insertion.
+First-run setup explains microphone access, shortcut and insertion permissions, and how the server uses selected text for editing, history and batch review. Let the user choose a trigger mode, demonstrate it, capture a binding, flag detectable conflicts and run a trial through insertion.
 
 | Mode | Single key | Two-key chord |
 | --- | --- | --- |
@@ -35,9 +35,25 @@ If a control reports a selection but cannot expose its text, explain the limitat
 ### Voice editing
 
 1. Capture only the selected text and keep a temporary local reference to the target control and range. Show **Editing**, a preview of the selection and the spoken instruction in the overlay.
-2. Send the selected text and ASR transcript as separate inputs to the editor. Stream the proposed replacement in the overlay. Use the complete spoken instruction for the final edit, including any late correction.
+2. Send the full selected text to the self-hosted server as `selected_text` with the edit session ID. Stream audio separately. The server waits for the selection and the transcribed instruction before calling the editing LLM. Preview its response in the overlay. The final edit must reflect the entire instruction, including late corrections.
 3. Verify that the target is editable and the original control, range and text still match. Replace only that selection automatically, without a confirmation dialog. If verification fails, focus changes or the field is read-only, keep the result in the overlay with **Copy**. Never redirect the edit to another field.
 4. On cancellation, empty speech, an incomplete response or a failed request, preserve the original text. Never substitute a local transcript or the spoken command for a failed edit. A retry must recheck the original target.
+
+### From the desktop to the cloud editor
+
+The desktop sends the exact selection at activation, preserving whitespace and line breaks. The overlay may display an excerpt. The request must contain the complete passage. An example of the session metadata follows.
+
+```json
+{
+  "id": "edit-42",
+  "mode": "edit",
+  "selected_text": "Git tea"
+}
+```
+
+The server joins the selection and the ASR stream by authenticated user and session ID. It supplies `selected_text`, the transcribed command in `asr_text`, the editing instructions, writing settings and all enabled dictionary entries to the configured LLM. The model returns the replacement in `llm_text`. Every retry uses the original selection. If the selection is missing or cannot be bound to this session, keep the original text intact and report the error. Never fall back to dictating the command.
+
+In `dictate` mode the client omits `selected_text`. Neither ASR stage gets the selection. Selection bounds, control identifiers and surrounding text stay out of the upload.
 
 The edit prompt has a narrow purpose.
 
@@ -80,7 +96,8 @@ flowchart LR
     G --> H{Mode at activation}
     H -->|Dictate| N[Polish spoken text]
     H -->|Edit| O[Edit selected text]
-    P[Selection only in edit mode] --> O
+    P[Desktop selection] -->|Edit sessions only| R[Self-hosted server]
+    R -->|Selected text| O
     Q[All enabled dictionary entries] --> I[LLM]
     N --> I
     O --> I
@@ -134,13 +151,15 @@ Keep separate local, ASR and edited text per segment. Track its ID, ASR revision
 
 ## Privacy and text history
 
-The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. Send that passage only to the editing stage of the live pipeline. Verify it locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
+The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. The self-hosted server passes the passage to the configured editing LLM, which may be an external provider. Verify the selection locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
 
 - **Memory only.** Keep audio, upload retries and local previews out of persistent storage on client and server, including temporary files, request logs and durable queues. Release audio as recognition completes or the session is discarded. External providers receive the data needed for their stage. Their retention policies are separate from Say It's.
 - **Text history.** Store the owner, session ID, time, duration, mode, raw ASR text, final LLM text, effective settings and application outcome. Distinguish a generated result from a successfully applied edit. Keep failed or incomplete results out of learning.
 - **Edit history.** Store the selected passage with the spoken instruction and its replacement. Link to the originating record when the client can establish that relationship. Do not read surrounding text to reconstruct it. An edit can refer to text written outside Say It.
 
-An illustrative history entry for a correction follows. The earlier dictation remains intact. Only the correct spelling can enter the [personal dictionary](vocabulary.md).
+After replacement, the client reports the outcome with the same operation ID. Only a confirmed `applied` edit counts toward the [10-edit review](vocabulary.md). The agent receives only the three text fields from each edit in its batch. History links and identifiers stay on the server.
+
+This example shows the stored edit. The earlier dictation remains intact.
 
 ```json
 {

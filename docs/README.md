@@ -6,8 +6,8 @@ See the [project overview](../README.md) for repository status and [AGENTS.md](.
 
 ## Product design
 
-- [Desktop dictation and voice editing](design/dictation.md) covers selection-based mode switching, streaming, recovery, safe replacement and text history.
-- [Personal dictionary and full agent review](design/vocabulary.md) covers full dictionary injection into LLM requests, review of explicit corrections and the 200-entry limit.
+- [Desktop dictation and voice editing](design/dictation.md) covers mode selection, sending selected text to the server, streaming, recovery and safe replacement.
+- [Personal dictionary and batch review](design/vocabulary.md) covers the 10-edit trigger, what the agent can see, and the 200-entry limit.
 - [Writing styles, output formats and sync](design/writing-preferences.md) covers live switching, global preferences, conflict resolution and version history.
 
 ## Where to add documents

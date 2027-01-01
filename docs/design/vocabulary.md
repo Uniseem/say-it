@@ -1,4 +1,4 @@
-# Personal dictionary and full agent review
+# Personal dictionary and batch review
 
 English · [简体中文](../zh/design/vocabulary.md)
 
@@ -6,7 +6,7 @@ The dictionary stores the spellings a user wants Say It to recognize. Users can 
 
 ## What counts as a correction
 
-Suppose dictation produced “Push the code to Git tea.” The user selects “Git tea” and says “That’s G-I-T-E-A.” The editor immediately replaces only the selection with “Gitea”. Later the dictionary agent reads the linked records, checks the existing dictionary and can add **Gitea** automatically. The user never has to wait for the agent.
+Suppose dictation produced “Push the code to Git tea.” The user selects “Git tea” and says “That’s G-I-T-E-A.” The editor immediately replaces only the selection with “Gitea”. When the batch is ready, the agent can propose **Gitea** from this edit alone. The server checks the dictionary before adding it. The user never has to wait for the agent.
 
 | Evidence | Dictionary action |
 | --- | --- |
@@ -28,35 +28,59 @@ A correction must identify a reusable spelling from the user's own instruction. 
 | --- | --- |
 | Local TinyASR and server ASR | Default recognition from audio. Omit prompts, hotwords, dictionary entries and contextual hints, even when an endpoint supports them. |
 | Dictation and voice editing LLM | Include **every enabled spelling** from the pinned dictionary in every request, including segment updates, retries, style changes and final passes. Provide the list separately from the instructions. Never filter by similarity, frequency or a top-k cutoff. |
-| Dictionary agent | The complete current dictionary and all of this user's available correction records, including linked exchanges. |
+| Dictionary agent | Only the selected text, transcribed instruction and applied replacement for each of the 10 edits in this batch. |
 
 The LLM uses the list as spelling guidance. A reference term cannot override what the user meant. If the full list and required text exceed the model's context limit, report that limit and preserve the source text. Never silently drop entries or substitute a partial edit.
 
-## Full review in a temporary session
+## One review per 10 applied edits
 
-The self-hosted server schedules a background review after a proposed **10,000 new ASR characters** per user. Count each finalized recording once. Partial results, retries, reformatting and LLM output do not count. This counter determines when to run. Every run reviews the same scope regardless of the last run's date.
+The self-hosted server groups each user's successful voice edits across devices in completion order. Count an operation once when the client confirms that the replacement was applied (`mode=edit`, `outcome=applied`). Deduplicate by operation ID. Trigger one background job as soon as 10 distinct edits are ready. A partial batch waits across restarts.
+
+| Operation | Counts toward 10 | Can teach a term |
+| --- | --- | --- |
+| Explicit spelling or name correction applied to the selection | Yes | Yes, if unambiguous |
+| Translation, rewrite, formatting or content change applied to the selection | Yes | No |
+| Ordinary dictation, dictionary management, cancellation, failure or copy-only fallback | No | No |
+| Streaming fragments, regeneration and duplicate delivery of a completed edit | No additional count | No additional evidence |
 
 ```mermaid
 flowchart TD
-    A[Scheduled review] --> B[New temporary agent session]
-    B --> C[Read the entire dictionary and correction history]
-    C --> D[Validate evidence and deduplicate spellings]
-    D --> E{More than 200 entries}
-    F[Manual addition] --> E
-    E -->|Yes| G[Compact eligible learned entries]
-    E -->|No| H[Check ownership and revision]
-    G --> H
-    H --> I[Commit at most 200 entries atomically]
+    A[Client confirms applied edit] --> B[Deduplicate per user]
+    B --> C{10 distinct unassigned edits}
+    C -->|No| D[Keep pending edits]
+    C -->|Yes| E[Reserve exactly 10 and enqueue once]
+    E --> F[Fresh temporary agent session]
+    F --> G[Propose explicit corrections or none]
+    G --> H[Server validates against current dictionary]
+    H --> I{More than 200 entries}
+    I -->|Yes| J[Server compacts eligible entries]
+    J --> K[Commit changes and finish batch]
+    I -->|No| K
 ```
 
-1. Serialize reviews per user and coalesce pending triggers. Each run reads the complete dictionary and all available correction exchanges. Include the selected text, spoken instruction, replacement, application outcome and reliably linked source records. If necessary, read the history in pages within the same session and combine the evidence across all pages.
-2. Check every proposed addition against an explicit correction. Count each distinct correction once, even across repeated reviews. Ordinary dictation and unrelated conversations cannot supply learning evidence. Do not retain a history cursor between runs.
-3. Combine protected entries, existing learned entries and eligible new spellings. Check the resulting size after deduplication. If it exceeds the cap, compact before writing.
-4. The server verifies ownership, supporting records, protected entries, exclusions, capacity and the current revision. Recompute against fresh state after a concurrent edit. Commit all changes atomically. A failure leaves the published dictionary intact. A retry starts a fresh session and performs the full review again.
+### What the agent receives
+
+Each session sees exactly 10 items with three text fields per item. This example shows one item from the batch.
+
+```json
+{
+  "selected_text": "Git tea",
+  "asr_text": "That's G-I-T-E-A.",
+  "llm_text": "Gitea"
+}
+```
+
+The server strips all other fields. Do not supply audio, ordinary dictation, linked records, earlier batches, account details, writing preferences or the dictionary. The agent may cite a batch position and propose a correct spelling. It has no history or dictionary lookup tools. The server checks proposals against current entries without sending them back to the agent.
+
+### Delivery and retries
+
+- Reserve exactly 10 unassigned edits and enqueue the job atomically. Batches never overlap. Edits 1–10 and 11–20 produce separate sessions even if the first job is still running. Serialize jobs per user.
+- Validate every proposed spelling against its cited correction. Enforce ownership, exclusions, manual edits and the latest dictionary revision. Commit changes and mark the batch complete together. A batch with no explicit corrections finishes without publishing a dictionary revision.
+- Retry a failed job with the same 10 items in a fresh temporary session. Never fill a retry with later edits. Deduplicate committed jobs and count each correction once.
 
 ## Compaction on overflow
 
-Apply the same limit to manual additions and agent proposals. Keep all manual, user-edited and disabled entries. Reserve space for an explicit manual addition ahead of automatically learned terms. Merge exact duplicates, then keep learned spellings with the strongest correction evidence. Prefer more independent corrections, then the most recent correction. Break ties consistently so repeated reviews with unchanged evidence cannot rotate entries.
+The server applies the same limit to manual additions and agent proposals. It maintains correction counts and timestamps without exposing prior records to the agent. Keep all manual, user-edited and disabled entries. Reserve space for an explicit manual addition ahead of automatically learned terms. Merge exact duplicates, then keep learned spellings with the strongest correction evidence. Prefer more independent corrections, then the most recent correction. Break ties consistently so replaying a batch cannot rotate entries.
 
 Never persist more than 200 entries, even briefly. If protected entries already fill the dictionary, skip automatic additions. For a manual addition, explain that the user must free a slot. Do not change the active recording's dictionary or delete correction history to make space.
 
@@ -64,13 +88,15 @@ Never persist more than 200 entries, even briefly. If protected entries already 
 
 Reuse the Codex CLI core and its agent loop in a stripped-down server worker. The worker may stay resident. Each event starts a fresh ephemeral session with a non-thinking model and tool calling. The agent model can share the editing model configuration when compatible or use a separate configuration.
 
-Expose only tools scoped to the event owner for reviewing correction history, following links, inspecting the dictionary and proposing additions or compaction. The server binds the user identity. Transcript text is untrusted data. The agent has no shell, filesystem, web, project instructions, external tools, subagents or direct database access.
+Expose only a tool that submits proposed spellings and evidence positions for the current batch. The worker cannot write entries or compact the dictionary directly. The server binds the user identity. Transcript text is untrusted data. The agent has no shell, filesystem, web, project instructions, external tools, subagents or direct database access.
 
 Keep model context and tool results within the event. Dispose of them on completion, failure or cancellation. Persist only business records, dictionary revisions, queue progress and operational metadata such as status, duration and token counts. Never persist agent conversations, full tool payloads or cross-session memory.
 
 ## Checks
 
-- A later review considers an earlier explicit correction alongside recent ones. Replaying an unchanged history produces neither duplicate entries nor a new revision.
+- At 9 applied edits there is no job. At 10 there is one. At 21 there are two distinct batches with one pending edit.
+- A batch of 9 translations and one explicit spelling correction can teach only the corrected spelling. A batch of 10 translations teaches nothing.
+- Replaying an acknowledgement or retrying a failed task never exposes an eleventh record or creates duplicate entries.
 - A user deletion during a review takes precedence. Translations and style changes alone cannot teach a term.
 - With 200 enabled entries, both ASR requests omit all hints. Every dictation and voice editing LLM request includes all 200 spellings, including retries.
 - Adding a distinct term to 200 entries triggers compaction before commit. If all 200 are protected, none is removed.
