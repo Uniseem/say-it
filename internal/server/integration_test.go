@@ -197,3 +197,38 @@ func TestLiveAmbiguousSpelling(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveClauseRestart(t *testing.T) {
+	key := os.Getenv("SAYIT_LIVE_KEY")
+	if key == "" {
+		t.Skip("optional spoken correction replay")
+	}
+	c := models{Base: "https://dashscope.aliyuncs.com/compatible-mode/v1", Model: "qwen-plus", LLMKey: key}
+	st := Start{Mode: "dictate", Format: "纯文本", Style: "自然"}
+	const source = "午饭订在一楼。啊，一楼在装修，改到三楼靠窗的包间。"
+	const prior = "午饭订在三楼靠窗的包间。"
+	const initial = "下午2点开始讨论预算，预算暂定8000元，"
+	const correction = "不对，刚才漏算了交通费，最后的预算是1万元。"
+	for _, tc := range []struct{ name, accepted, clean string }{
+		{"same segment", source, prior},
+		{"across segments", source + initial, prior + "下午2点开始讨论预算，预算暂定8000元。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := rewrite(t.Context(), c, Settings{Language: "zh-Hans"}, st, source+initial+correction, tc.accepted, tc.clean, func(string, string) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			containsAny := func(values ...string) bool {
+				for _, v := range values {
+					if strings.Contains(result, v) {
+						return true
+					}
+				}
+				return false
+			}
+			if containsAny("预算最后的预算", "8000", "八千", "8千") || !containsAny("1万", "一万", "10000", "10,000") || !containsAny("交通费", "交通费用") || strings.Count(result, "午饭") != 1 {
+				t.Fatalf("unexpected corrected transcript %q", result)
+			}
+		})
+	}
+}
