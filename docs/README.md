@@ -6,8 +6,8 @@ See the [project overview](../README.md) for repository status and [AGENTS.md](.
 
 ## Product design
 
-- [Desktop dictation and transcription](design/dictation.md) covers shortcuts, the overlay, audio uploads, recovery, streaming edits, focus handling and text history.
-- [Personal vocabulary and automatic compaction](design/vocabulary.md) covers optional ASR hints, phonetic matching, learning, capacity limits and index reloads.
+- [Desktop dictation and voice editing](design/dictation.md) covers selection-based mode switching, streaming, recovery, safe replacement and text history.
+- [Personal dictionary and incremental agent learning](design/vocabulary.md) covers dictionary sync, explicit correction evidence and temporary agent sessions.
 - [Writing styles, output formats and sync](design/writing-preferences.md) covers live switching, global preferences, conflict resolution and version history.
 
 ## Where to add documents

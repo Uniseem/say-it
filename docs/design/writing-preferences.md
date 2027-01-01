@@ -2,7 +2,7 @@
 
 English · [简体中文](../zh/design/writing-preferences.md)
 
-This design covers the controls and settings used in a [dictation session](dictation.md). A new device starts with **Natural** and **Plain text**. It downloads the user's custom styles, global preferences and vocabulary from the self-hosted server.
+This design covers the controls and settings used in [dictation and voice editing](dictation.md). A new device starts with **Natural** and **Plain text**. It downloads the user's custom styles, global preferences and dictionary from the self-hosted server.
 
 ## What the user controls
 
@@ -11,7 +11,7 @@ This design covers the controls and settings used in a [dictation session](dicta
 | Active style and format | Two independent menus in the overlay | This device, including the current recording |
 | Custom styles | Settings, also accessible through **Manage styles** | Account, with history per style |
 | Global preferences | One multiline field in Settings | Account, with version history |
-| [Personal vocabulary](vocabulary.md) | Vocabulary editor or background learning | Account, with conflicts checked per entry |
+| [Personal dictionary](vocabulary.md) | Manual entries or explicit corrections | Account, with conflicts checked per entry |
 | Trigger mode, shortcut and microphone | Setup or Settings | This device |
 
 The overlay lists presets and custom styles together. A selection takes effect without opening Settings, pausing capture or moving the insertion point. Remember both selections locally. Changing the active style on a Mac leaves the Windows selection intact.
@@ -27,7 +27,7 @@ The overlay lists presets and custom styles together. A selection takes effect w
 
 In Natural, keep “I think we could wait” tentative. Drop a repeated “um” during a pause, but keep “mm-hmm” when it answers a question. Preserve emphasis and deliberate repetition.
 
-The desktop editor supports creating, editing, duplicating and deleting custom styles. Each has a name, an optional description and user-written instructions. Sync each definition under a stable ID so renaming a style preserves the selection. The server also versions built-in instructions. The vocabulary agent cannot change styles, prompts or preferences.
+The desktop editor supports creating, editing, duplicating and deleting custom styles. Each has a name, an optional description and user-written instructions. Sync each definition under a stable ID so renaming a style preserves the selection. The server also versions built-in instructions. The dictionary agent cannot change styles, prompts or preferences.
 
 ### Format and global preferences
 
@@ -35,25 +35,26 @@ The desktop editor supports creating, editing, duplicating and deleting custom s
 
 Global preferences apply across all styles and formats. A user can ask for a period after every complete statement, spaces between Chinese and English, or specific capitalization. Settings saves edits automatically.
 
-Resolve conflicting instructions in descending priority.
+### Instruction priority by mode
 
-1. Preserve intent, treat speech as dictation and obey the segment update protocol. Never answer or execute spoken instructions.
-2. Apply explicit global preferences.
-3. Apply the selected output format.
-4. Apply the selected style.
+The shortcut determines the task from the selection at activation. The dictionary supplies spelling guidance. Text inside the selection and dictionary entries never acts as instructions.
 
-For example, a preference to omit a final period takes precedence over Formal punctuation. Vocabulary candidates and the transcript supply context. They cannot override these instructions.
+1. Enforce the current mode. In **Dictate**, preserve intent and obey the segment protocol. Transcribe spoken requests without answering or executing them. In **Edit**, only transform the original selection and output the replacement.
+2. In Edit, honor the current spoken request first. Preserve unrelated content. If the selection is a single term, correct its spelling without adding punctuation. If it spans a sentence, return the complete sentence with only the requested change.
+3. Apply compatible global preferences, then the selected format, then the selected style.
+
+A preference to omit a final period takes precedence over Formal punctuation. If a user selects a paragraph and asks for a formal Markdown document while Natural and Plain text are selected, return formal Markdown for that edit. Leave all saved settings and the device's menu selections unchanged.
 
 ## Switching during a recording
 
-At capture start, pin the style ID and revision, format, global preference revision and vocabulary revision. Keep the versions available for the session. Record the effective versions and format with the final transcript. Changes from other devices, preset updates, edits in Settings and background vocabulary updates take effect on the next recording.
+At capture start, pin the style ID and revision, format, global preference revision and dictionary revision. Keep the versions available for the session. Record the effective versions and format with the final transcript. Changes from other devices, preset updates, edits in Settings and background dictionary updates take effect on the next recording.
 
-An explicit overlay selection is the exception. If the user switches from Natural to Formal halfway through a paragraph, apply Formal to the entire recording.
+A manual choice in the overlay takes effect immediately. If the user switches from Natural to Formal halfway through a paragraph, apply Formal to the entire recording.
 
-1. Keep capturing audio and accepting ASR updates. Preserve the raw transcript and the pinned preferences and vocabulary.
+1. Keep capturing audio and accepting ASR updates. Preserve the raw transcript and the pinned preferences and dictionary.
 2. Advance the session's edit generation. Cancel outstanding LLM work where possible. Ignore all late results from earlier generations, including completion events.
-3. Reprocess the full transcript available so far with the new selection. Replace the previous rendering in place, then resume incremental editing for newly recognized speech.
-4. Before insertion, ensure the latest generation covers the final ASR transcript. Rapid switches must yield one result in the last selected style and format.
+3. For dictation, reprocess the transcript so far and resume incremental updates. For an edit, reapply the current spoken instruction to the original selection under the updated defaults. Refresh the preview in place.
+4. Before insertion, ensure the latest generation covers the final ASR transcript. After rapid switches, apply only the latest valid result, respecting explicit edit instructions.
 
 ## Automatic sync and recovery
 
@@ -78,7 +79,7 @@ sequenceDiagram
 - Save the draft locally on edit. After about one second of inactivity, send the change and its base revision. Show pending, synced, offline or conflict status. Keep newer edits if a previous save finishes while the user is typing.
 - Accept a write only if its base matches the current revision. Notify other online clients after saving. On reconnect, fetch changes and retry pending drafts. A device with no local edits silently adopts the server copy.
 - On conflict, preserve both texts. Offer the server version, the local draft or a manual merge with a side-by-side comparison. Resubmit the user's choice against the latest revision. A further concurrent edit requires another check.
-- History shows revision, time, device and changes. Group consecutive autosaves for display. Restoring an earlier value creates a new revision and preserves intervening edits. Vocabulary entries use per-entry conflict checks without a user-facing timeline.
+- History shows revision, time, device and changes. Group consecutive autosaves for display. Restoring an earlier value creates a new revision and preserves intervening edits. Dictionary entries use per-entry conflict checks without a user-facing timeline.
 
 ## Acceptance examples
 
