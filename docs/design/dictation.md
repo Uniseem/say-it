@@ -2,7 +2,7 @@
 
 English · [简体中文](../zh/design/dictation.md)
 
-Say It is an open-source, self-hosted dictation project for macOS and Windows. This document describes intended behavior. The desktop client captures speech and previews text. The owner configures one speech recognition model (ASR) and one language model (LLM) on the [single-user server](server.md). Say It requires no vendor-operated account or subscription.
+Say It is an open-source, self-hosted dictation project for macOS and Windows. This document describes intended behavior. The desktop client captures speech and previews text. The owner connects Qwen-Audio-4, the only supported cloud ASR family, and one language model (LLM) on the [single-user server](server.md). Say It requires no vendor-operated account or subscription.
 
 ## From shortcut to insertion
 
@@ -44,7 +44,7 @@ Keep the transcript in one place. Use the footer for the current status and the 
 | --- | --- |
 | Loading TinyASR or checking the microphone | Show setup progress. If access fails, offer microphone settings. |
 | Recording or editing | Show live text, the selection excerpt in Edit, a silence warning or a countdown as needed. |
-| Reconnecting | Keep local text visible and indicate that buffered speech awaits upload. |
+| Stream lost | Continue capture and show **Will transcribe after recording**. After stop, show **Waiting for network** or **Recovering full recording**. Keep local text visible. |
 | Recognizing or editing after stop | Identify the pending stage. Offer cancellation and, for delayed dictation, **Insert local text**. |
 | Server unavailable or model error | Explain which stage failed. Offer same-model retry, cancel and any safe local result. |
 | Missing focus, changed selection or uncertain insertion | Keep the result with **Copy** and **Close**. Never retry insertion automatically. |
@@ -53,8 +53,8 @@ Keep the transcript in one place. Use the footer for the current status and the 
 
 Keep the complete TinyASR transcript in memory even when the overlay displays newer cloud text. In ordinary dictation, once recording has stopped, reveal **Insert local text** if the server stalls or fails and local text exists. Start testing with **3 seconds without progress**. Only a mouse click on that button selects it. No timer, shortcut or failure may choose it automatically. Edit mode never pastes a spoken editing command over the original selection.
 
-1. Let the first accepted terminal action win. A local click immediately invalidates all cloud output for that operation. Stop upload, replay, retries and queued work. Ignore late packets and disable the button if cloud insertion already won.
-2. Send a cancellation for the operation ID. The server cancels every active ASR stream and LLM generation for that operation, interrupts local workers and closes upstream connections. Use the provider's abort API when available. On disconnection, cancel server work on loss of the client lease and resend pending cancellation on reconnect. Provider-side termination cannot be guaranteed without acknowledgement.
+1. Let the first accepted terminal action win. A local click immediately invalidates all cloud output for that operation. Stop upload, file recovery, retries and queued work. Ignore late packets and disable the button if cloud insertion already won.
+2. Send a cancellation for the operation ID. The server cancels every active ASR stream, file request and LLM generation for that operation, interrupts local workers and closes upstream connections. Use the provider's abort API when available. On disconnection, cancel server work on loss of the client lease and resend pending cancellation on reconnect. Provider-side termination cannot be guaranteed without acknowledgement.
 3. Without waiting for remote confirmation, verify the original dictation target and paste the **local text once**. If the target is uncertain, offer Copy. Release buffers and unblock the next recording. Never replace this result later, retain it as a cloud transcript or count it as an edit.
 
 ## One shortcut, two modes
@@ -130,16 +130,18 @@ Perform one ordinary paste for either insertion or replacement. Keep undo and re
 
 ```mermaid
 flowchart LR
-    A[Microphone] --> B[Memory buffer]
+    A[Microphone] --> B[Entire recording in desktop memory]
     B --> C[TinyASR]
     C --> D[Overlay]
     C --> S[Local transcript in memory]
     S -->|Manual dictation click| T[Cancel ASR and LLM]
     T --> K
     B --> E[Upload queue]
-    E --> F[Server ASR]
+    E --> F[Qwen streaming ASR]
+    B -->|Stream failed and capture stopped| W[Qwen file ASR]
+    W -->|Replace in full| G
     F --> D
-    F --> G[Raw transcript]
+    F -->|Valid stream| G[Raw transcript]
     G --> H{Mode at activation}
     H -->|Dictate| N[Polish spoken text]
     H -->|Edit| O[Edit selected text]
@@ -158,19 +160,19 @@ flowchart LR
     L -->|Failed or uncertain| M
 ```
 
-Start local preview with capture and stream audio in parallel as soon as the mode and selection checks pass. Forward ASR and LLM deltas to the overlay as they arrive whenever the endpoint supports streaming. Batch-only endpoints return completed segments while other stages continue. Keep transmission, recognition and editing boundaries independent.
+Start local preview with capture and stream audio in parallel as soon as the mode and selection checks pass. Forward ASR and LLM deltas to the overlay as they arrive whenever the endpoint supports streaming. If the stream fails, use [file recovery](server.md) through the same Alibaba Cloud connection settings. Keep transmission, recognition and editing boundaries independent.
 
-- **Transport.** Send the buffered opening first. Number chunks within a session. The server deduplicates retries and acknowledges the highest contiguous sequence received. An acknowledgement confirms receipt, not transcription. Retain enough audio in memory to replay unfinished recognition.
-- **Recognition.** Stream when the provider supports it. For file-only APIs, assemble bounded segments in memory. Prefer speech pauses near provider duration or size limits. If a hard cut is unavoidable, overlap briefly and reconcile the shared words. Order results by source segment, even when responses arrive out of order.
+- **Transport.** Send the buffered opening first. Number chunks within a session. The server deduplicates retries and acknowledges the highest contiguous sequence received. Acknowledgements clear pending queue entries only. Retain the entire recording in desktop memory, including all acknowledged audio and finalized sentences.
+- **Recognition.** Start with `qwen-audio-4-asr-streaming`. Absorb short jitter while the task remains healthy. After a streaming failure keep recording locally, then automatically submit the entire recording to `qwen-audio-4-asr` at stop. Replace the streaming draft in full. Never concatenate both transcripts.
 - **Dictation.** Send a stable, complete thought to the LLM as soon as it is available. There is no minimum recording duration. Prefer semantic boundaries, then pauses, then a length limit. Timers only regulate request frequency and maximum wait. A pause can close a segment without ending the recording. Flush any remaining text at stop.
 
-Apply the recovery options below to dictation. In edit mode, reconnect and retry without changing the selection. Only the completed replacement can be applied. All retries use the same configured models.
+Apply the recovery options below to dictation. In edit mode, reconnect and retry without changing the selection. Only the completed replacement can be applied. The only automatic endpoint change is recovery from Qwen streaming to the same family’s file endpoint.
 
 | Failure | User-visible outcome and recovery |
 | --- | --- |
-| Network interruption | Local preview continues. Reconnect automatically and resend missing chunks. If recognition state is lost, replay the unfinished segment from memory through a new stream or bounded batch request. Respect provider pacing limits. |
+| Network interruption | Continue local capture and preview. If the stream cannot recover, upload the complete recording after stop and reconnection. Ignore late ASR and LLM output from the failed attempt. |
 | Recording ends offline | Show pending status. Offer to wait, retry, click Insert local text or cancel. Accepting the preview prevents later automatic insertion. |
-| ASR fails | Retry unfinished recognition while audio is available. Never silently omit missing speech. |
+| ASR fails | If file recovery also fails, keep audio in memory for explicit retry. Offer cancel or manual local insertion. Never silently omit missing speech. |
 | LLM fails | Keep the ASR text for retry and offer manual local insertion. Do not present a partial edit as final. |
 | Memory limit or process exit | Warn before a buffer fills and offer to finish or use the preview. A process exit loses unprocessed audio. Never spill audio to disk. |
 
@@ -202,7 +204,7 @@ Keep separate local, ASR and edited text per segment. Track its ID, ASR revision
 
 The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. The self-hosted server passes the passage to the configured editing LLM, which may be an external provider. Verify the selection locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents for analysis or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
 
-- **Memory only.** Keep audio, upload retries and local previews out of persistent storage on client and server, including temporary files, request logs and durable queues. Release audio as recognition completes or the session is discarded. External providers receive the data needed for their stage. Their retention policies are separate from Say It's.
+- **Memory only.** Keep audio, upload retries and local previews out of persistent storage on client and server, including temporary files, request logs and durable queues. Release the entire recording on confirmed complete ASR, local insertion, cancellation or abandonment. A process exit loses the recording. External providers receive the data needed for their stage. Their retention policies are separate from Say It's.
 - **Text history.** Store session ID, completion time, duration, mode, raw ASR text, final LLM text, effective settings and application outcome. Distinguish a generated result from a successfully applied edit. Keep failed or incomplete results out of learning.
 - **Edit history.** Store the selected passage with the spoken instruction and its replacement. Link to the originating record when the client can establish that relationship. Do not read surrounding text to reconstruct it. An edit can refer to text written outside Say It.
 

@@ -7,7 +7,7 @@ One self-hosted instance serves one person across their Mac and Windows devices.
 ## First connection
 
 1. On the first Web login, the owner sets and confirms the instance password. Permit initialization only once, even if two setup pages are open. Complete setup before exposing the server publicly.
-2. In the Web console, manually configure one ASR model and one LLM. Both are required. The setup page shows connection and capability checks for each.
+2. In the Web console, configure Alibaba Cloud Model Studio for Qwen-Audio-4 speech recognition and choose one LLM. Both are required. The setup page shows connection and capability checks for each.
 3. The desktop sign-in form asks only for the server address and password. Select the primary language in the Web console or during desktop onboarding, then choose the microphone and shortcut and try [dictation](dictation.md).
 
 Keep provider credentials on the server. Store a password verifier and use revocable sessions. Do not put passwords in URLs, logs or sync payloads. The desktop needs no provider keys.
@@ -31,22 +31,22 @@ For a missing scheme, probe HTTPS without credentials. Explicit HTTP is supporte
 
 | Page | Controls |
 | --- | --- |
-| Models | Provider or protocol, endpoint, model ID, credential if required, optional workspace and region, test and save |
+| Models | One Model Studio ASR connection for both Qwen-Audio-4 endpoints, plus the LLM endpoint and model ID. Set credentials, region and workspace as applicable. Test both recognition paths and save. |
 | Language and writing | Required primary language, custom styles and global preferences with [two-way sync](writing-preferences.md) |
 | Personal dictionary | Manage entries and see the [200-entry limit](vocabulary.md) |
 | History | Search, filter, compare, copy, reprocess, export and delete retained text |
 | Instance | Change password, revoke device sessions and set text retention |
 
-Expose exactly two model configurations. TinyASR is bundled with the desktop preview path. The ASR slot receives audio and transport parameters only. The LLM slot handles dictation, selection edits and the dictionary agent in non-thinking mode. Check streaming, cancellation and tool support independently. Report missing tool support for background learning without blocking ordinary input. Never switch providers or models automatically. A user-requested retry stays on the configured model.
+Expose exactly two model configurations. TinyASR is bundled with the desktop preview path. The ASR slot receives audio and transport parameters only. The LLM slot handles dictation, selection edits and the dictionary agent in non-thinking mode. Check streaming, cancellation and tool support independently. Report missing tool support for background learning without blocking ordinary input. Cloud ASR supports only Qwen-Audio-4. The server selects its streaming or file endpoint under one configuration. Never switch to another provider, model family or LLM. Local TinyASR remains available for preview and manual insertion.
 
 ## Alibaba Cloud Model Studio integration
 
-On 2026-12-30, [Alibaba Cloud's release list](https://help.aliyun.com/zh/model-studio/newly-released-models) included both Qwen-Audio-4 ASR variants. Select the streaming variant for live dictation. The following options are alternatives for the single ASR slot.
+On 2026-12-30, [Alibaba Cloud's release list](https://help.aliyun.com/zh/model-studio/newly-released-models) included both Qwen-Audio-4 ASR variants. Use the streaming endpoint by default for dictation and selection edits. Automatically use the file endpoint only for recovery after capture stops.
 
 | Model | Input and output | Fit |
 | --- | --- | --- |
-| [`qwen-audio-4-asr-streaming`](https://help.aliyun.com/zh/model-studio/real-time-speech-recognition-user-guide) | WebSocket binary audio in, revisable intermediate text and final sentences out. The duration column gives no numeric maximum. | Preferred for the 5-minute recording path. Validate continuous capture against the configured region. |
-| [`qwen-audio-4-asr`](https://help.aliyun.com/zh/model-studio/non-realtime-speech-recognition-user-guide) | One complete recording up to 5 minutes. URL input supports files up to 2 GB. Base64 requests must fit 10 MB. Optional SSE streams text after the upload. | File mode only. Never persist audio or publish a recording URL to satisfy the API. |
+| [`qwen-audio-4-asr-streaming`](https://help.aliyun.com/zh/model-studio/real-time-speech-recognition-user-guide) | WebSocket binary audio in, revisable intermediate text and final sentences out. The duration column gives no numeric maximum. | Primary path for the entire 5-minute session. |
+| [`qwen-audio-4-asr`](https://help.aliyun.com/zh/model-studio/non-realtime-speech-recognition-user-guide) | One complete recording up to 5 minutes. URL input supports files up to 2 GB. Base64 requests must fit 10 MB. Optional SSE streams text after the upload. | Recovery from the complete recording held in desktop memory. Never persist audio or publish a recording URL. |
 
 A 5-minute recording of mono 16 kHz, 16-bit PCM occupies 9,600,000 bytes. Base64 expands it to 12,800,000 bytes before JSON overhead. For file mode, compress in memory or split at pauses below both limits. Do not assume the full duration fits a single Base64 request.
 
@@ -56,8 +56,16 @@ A 5-minute recording of mono 16 kHz, 16-bit PCM occupies 9,600,000 bytes. Base64
 2. Keep [automatic language recognition](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-client-events). Chinese and English support intermediate results. Omit language hints, vocabulary, context and built-in polishing. Only the editing LLM applies the dictionary and writing instructions.
 3. Map [server events](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-server-events) by task ID and `sentence_id`. Ignore heartbeat frames. Replace the provisional span with `payload.output.sentence.text`. On `sentence_end=true`, finalize that sentence and allow LLM work to proceed while recording continues.
 4. For a normal stop, send `finish-task`, drain remaining results and wait for `task-finished`. For [manual local insertion](dictation.md), abort the stream and LLM work immediately. Closing the socket does not confirm that the external service stopped computing.
-5. On interruption, follow [Alibaba Cloud's recovery guidance](https://help.aliyun.com/zh/model-studio/speech-recognition-best-practices). Start a new task, replay only unconfirmed audio from memory and deduplicate by original audio position.
+5. On a broken stream, [discard the failed connection](https://help.aliyun.com/zh/model-studio/speech-recognition-best-practices). Let local capture continue. If a complete streaming result cannot be confirmed, use the file recovery path below.
 
-### Acceptance checks
+### Whole-recording recovery
 
-Test the configured endpoint with a continuous 5-minute recording, Chinese and English in one sentence, a network break mid-word, and an immediate local insertion while a cloud result is in flight. Check final punctuation, sentence ordering, cancellation and single insertion. These are integration checks to run against an authenticated service.
+The desktop keeps all PCM for the current operation in memory from the first sample through final ASR confirmation. Upload acknowledgements and finalized sentences never release the beginning of the recording. Both the desktop-to-server connection and the upstream WebSocket can fail independently.
+
+1. Absorb short jitter in the ordered upload queue while the task remains healthy. A failed handshake, broken connection, unresolved audio gap or missing final acknowledgement marks the stream incomplete. Silence alone is not a failure. Continue capture and TinyASR preview. Stop the failed ASR task, invalidate its LLM work and show the recovery state.
+2. At stop, ask the server for the operation status if the completion acknowledgement was lost. Reuse a confirmed result if available. Otherwise, once online, send the complete buffered recording under the same operation ID with a fresh attempt ID. Coalesce duplicate submissions for that attempt. Do not launch parallel recovery jobs or resend a recording after cancellation.
+3. Recover recordings up to 50 seconds in one request. For longer input, aim for parts of at most 50 seconds, cutting near pauses. This is a tuning choice based on the repeated-speech test. Encode FLAC in memory. The server sends a Base64 audio data URI to the file endpoint and checks the **serialized request size** before each call. If too large, split near a pause, re-encode and check each part again. Preserve sample order and reconcile any overlap at hard cuts. Never report success with a missing part.
+4. Request SSE and treat each top-level `text` as the current cumulative transcript for that part. Replace its preview. Flag runaway repetition or a missing tail for retry with shorter parts. Never erase deliberate repetitions solely because the words match. Once all parts finish, replace the entire provisional transcript, including previously finalized streaming sentences. Invalidate stale edits and regenerate from the recovered source with the original settings, dictionary, mode and selection. Commit history and apply the winning result once.
+5. If the network is still down, wait with the recording in memory. A file failure offers retry, cancellation or manual local insertion for dictation. Do not loop on invalid credentials or an unsupported request. An LLM failure after successful ASR retries only the LLM. Manual local insertion, Escape or a sensitive field cancels both ASR paths and associated LLM work, including queued retries. Release all audio on confirmed ASR completion, cancellation or abandonment.
+
+Recovery can incur a second ASR charge for speech already streamed. Keep the file request exceptional. See [Qwen integration measurements](qwen-validation.md) for the tested cases.
