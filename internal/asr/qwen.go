@@ -49,24 +49,33 @@ func New(c Config) Qwen {
 	return Qwen{"wss://" + host + "/api-ws/v1/inference", "https://" + host + "/api/v1/services/aigc/multimodal-generation/generation", c.Key}
 }
 
-type statusError int
+type ProviderStatus int
 
-func (e statusError) Error() string { return fmt.Sprintf("provider HTTP %d", int(e)) }
+func (e ProviderStatus) Error() string { return fmt.Sprintf("provider HTTP %d", int(e)) }
 
-var incomplete = errors.New("incomplete file recognition")
+// ErrIncomplete prevents partial transcriptions being treated as final.
+var ErrIncomplete = errors.New("incomplete recognition")
 var noWords = errors.New("no speech recognized")
+var ErrArrearage = errors.New("provider account overdue")
 
-// Model Studio returns HTTP 400 for silence, including the connection probe.
-func silenceResponse(body io.Reader) bool {
+// Model Studio uses HTTP 400 for both empty audio and account arrears.
+// Never include an upstream body in a client response or log.
+func providerError(status int, body io.Reader) error {
 	scan := bufio.NewScanner(io.LimitReader(body, 8192))
 	for scan.Scan() {
 		data := bytes.TrimSpace(bytes.TrimPrefix(scan.Bytes(), []byte("data:")))
 		var response struct{ Code, Message string }
-		if json.Unmarshal(data, &response) == nil && response.Code == "CLIENT_ERROR" && response.Message == "ASR_RESPONSE_HAVE_NO_WORDS" {
-			return true
+		if json.Unmarshal(data, &response) != nil {
+			continue
+		}
+		switch {
+		case response.Code == "Arrearage":
+			return ErrArrearage
+		case status == http.StatusBadRequest && response.Code == "CLIENT_ERROR" && response.Message == "ASR_RESPONSE_HAVE_NO_WORDS":
+			return noWords
 		}
 	}
-	return false
+	return ProviderStatus(status)
 }
 
 var HTTP = &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -90,10 +99,7 @@ func Events(ctx context.Context, url, key string, payload []byte, fn func([]byte
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		if resp.StatusCode == http.StatusBadRequest && silenceResponse(resp.Body) {
-			return noWords
-		}
-		return statusError(resp.StatusCode)
+		return providerError(resp.StatusCode, resp.Body)
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
@@ -128,7 +134,10 @@ func Parts(p []byte, limit int) [][]byte {
 	const win = Second / 50
 	for len(p) > limit {
 		cut, best := limit, int64(1<<62)
-		for end := limit; end > limit-min(limit/2, 4*Second); end -= win {
+		// Avoid an unrecognizably short final request just beyond a boundary.
+		reserve := min(Second, limit/4)
+		last := min(limit, (len(p)-reserve)/win*win)
+		for end := last; end >= win && end > limit-min(limit/2, 4*Second); end -= win {
 			var e int64
 			for i := end - win; i < end; i += 2 {
 				v := int64(int16(binary.LittleEndian.Uint16(p[i:])))
@@ -189,7 +198,7 @@ func (q Qwen) Recover(ctx context.Context, p []byte, update Update) (string, err
 		}
 		last, err := q.filePart(ctx, part, out, update)
 		// Retry only this part, once, with shorter inputs. Discard its failed preview.
-		if len(part) > 12*Second && (errors.Is(err, incomplete) || errors.Is(err, statusError(400)) || errors.Is(err, statusError(413))) {
+		if len(part) > 12*Second && (errors.Is(err, ErrIncomplete) || errors.Is(err, ProviderStatus(400)) || errors.Is(err, ProviderStatus(413))) {
 			last = ""
 			update(out, false)
 			for _, sub := range Parts(part, ((len(part)+3)/4)*2) {
@@ -235,7 +244,7 @@ func (q Qwen) filePart(ctx context.Context, part []byte, out string, update Upda
 			return nil
 		}
 		if len([]rune(ev.Text)) > max(160, 25*len(part)/Second) {
-			return incomplete
+			return ErrIncomplete
 		}
 		last = ev.Text
 		update(out+last, false)
@@ -243,7 +252,7 @@ func (q Qwen) filePart(ctx context.Context, part []byte, out string, update Upda
 	})
 	if errors.Is(err, noWords) {
 		if Voiced(part) {
-			return "", incomplete
+			return "", ErrIncomplete
 		}
 		return "", nil
 	}
@@ -251,7 +260,7 @@ func (q Qwen) filePart(ctx context.Context, part []byte, out string, update Upda
 		return "", err
 	}
 	if last == "" && Voiced(part) {
-		return "", incomplete
+		return "", ErrIncomplete
 	}
 	return last, nil
 }
@@ -334,8 +343,7 @@ func (q Qwen) Stream(ctx context.Context, frames <-chan []byte, update Update) (
 			}
 		}
 	}()
-	stable := map[int]string{}
-	var raw string
+	var transcript recognition
 	for {
 		var e event
 		if err := wsjson.Read(ctx, ws, &e); err != nil {
@@ -345,7 +353,10 @@ func (q Qwen) Stream(ctx context.Context, frames <-chan []byte, update Update) (
 		case "task-finished":
 			select {
 			case <-sent:
-				return raw, nil
+				if transcript.pending {
+					return "", ErrIncomplete
+				}
+				return transcript.raw, nil
 			default:
 				return "", errors.New("early finish")
 			}
@@ -353,22 +364,42 @@ func (q Qwen) Stream(ctx context.Context, frames <-chan []byte, update Update) (
 			return "", errors.New("stream failed")
 		case "result-generated":
 			x := e.Payload.Output.Sentence
-			if x.Heartbeat || x.Text == "" || stable[x.ID] != "" {
-				continue
-			}
-			if x.End {
-				stable[x.ID] = x.Text
-				raw = ""
-				for i := 1; i <= len(stable); i++ {
-					if stable[i] == "" {
-						return "", errors.New("gap in recognition")
-					}
-					raw += stable[i]
+			if !x.Heartbeat {
+				if err := transcript.apply(x.ID, x.Text, x.End, update); err != nil {
+					return "", err
 				}
-				update(raw, true)
-			} else {
-				update(raw+x.Text, false)
 			}
 		}
 	}
+}
+
+// Silent sentences consume sequence numbers but have no text to publish.
+type recognition struct {
+	last    int
+	raw     string
+	pending bool
+}
+
+func (s *recognition) apply(id int, text string, final bool, update Update) error {
+	if id <= s.last || (!final && text == "") {
+		return nil
+	}
+	if id != s.last+1 {
+		return errors.New("gap in recognition")
+	}
+	if !final {
+		s.pending = true
+		update(s.raw+text, false)
+		return nil
+	}
+	if text == "" && s.pending {
+		return ErrIncomplete
+	}
+	s.pending = false
+	s.last = id
+	if text != "" {
+		s.raw += text
+		update(s.raw, true)
+	}
+	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -290,6 +291,21 @@ func recWithOutcome(r Record, o string) Record { r.Outcome = o; return r }
 func publicError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "请求超时"
+	}
+	if errors.Is(err, asr.ErrArrearage) {
+		return AccountOverdue
+	}
+	var status asr.ProviderStatus
+	if errors.As(err, &status) {
+		switch status {
+		case http.StatusPaymentRequired:
+			return PaymentRequired
+		case http.StatusTooManyRequests:
+			return "模型请求过于频繁，请稍后重试（429）"
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "模型服务拒绝访问，请检查密钥和权限"
+		}
+		return "模型服务请求失败（HTTP " + strconv.Itoa(int(status)) + "）"
 	}
 	var h *http.MaxBytesError
 	if errors.As(err, &h) {

@@ -6,6 +6,7 @@ import (
 	"github.com/Uniseem/say-it/internal/server"
 	"github.com/Uniseem/say-it/web"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -28,11 +29,15 @@ func main() {
 	srv := &http.Server{Addr: *addr, Handler: a, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() { <-ctx.Done(); srv.Close() }()
 	go a.Worker(ctx)
-	log.Printf("Say It listening at %s", *addr)
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("Say It listening at %s", listener.Addr())
 	if *cert != "" || *key != "" {
-		err = srv.ListenAndServeTLS(*cert, *key)
+		err = srv.ServeTLS(listener, *cert, *key)
 	} else {
-		err = srv.ListenAndServe()
+		err = srv.Serve(listener)
 	}
 	if err != http.ErrServerClosed {
 		log.Fatal(err)

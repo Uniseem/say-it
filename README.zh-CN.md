@@ -32,7 +32,9 @@ make server
 
 在服务端安装支持临时会话和隔离动态工具的 Codex CLI。每十次确认应用的选区修改启动一次独立复核。配置的 LLM 还需支持 Responses API 工具调用。运行环境或模型不兼容时队列等待，手动词典仍可使用。普通听写和仅复制的结果不参与复核。
 
-执行 `make test` 构建后台并运行离线模型测试。支持竞态检测的平台可执行 `go test -race ./...`。在线合成测试会产生费用。执行 `make models` 后，通过环境变量 `SAYIT_LIVE_KEY` 提供百炼密钥，再运行 `go test -count=1 -v ./internal/asr ./internal/server`。测试覆盖本地预览、语音合成、实时与文件识别、千问 Plus 和 Codex CLI，不涉及真实麦克风和其他应用的输入框。
+新实例默认使用 [DeepSeek Flash](https://api-docs.deepseek.com/quick_start/pricing/)，文字整理和 Codex 复核均关闭思考。已保存的模型配置保持不变。
+
+执行 `make test` 编译并运行离线测试程序，同时构建管理后台。通过编译后的 macOS 客户端和服务端进行计费测试、复现语音场景以及验证词典复核队列，详见[语音测试说明](docs/zh/design/speech-checks.md)。
 
 ## 设计文档
 

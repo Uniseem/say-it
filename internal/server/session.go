@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/Uniseem/say-it/internal/asr"
 	. "github.com/Uniseem/say-it/internal/protocol"
 	"github.com/coder/websocket"
@@ -219,7 +220,14 @@ func (a *API) speech(w http.ResponseWriter, r *http.Request) {
 		case f := <-final:
 			if f.err != nil {
 				if s.File {
-					send("fileFailed", "文件识别失败，请检查模型权限")
+					var status asr.ProviderStatus
+					if errors.As(f.err, &status) || errors.Is(f.err, asr.ErrArrearage) {
+						send("fileFailed", publicError(f.err))
+					} else if errors.Is(f.err, asr.ErrIncomplete) {
+						send("fileFailed", "没有听清完整内容，请重试")
+					} else {
+						send("fileFailed", "文件识别失败，请检查连接或模型权限")
+					}
 				} else {
 					send("recover", "实时识别中断")
 				}

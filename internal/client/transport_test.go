@@ -120,3 +120,32 @@ func TestCancelClosesUpstream(t *testing.T) {
 		t.Fatal("canceled client left connection open")
 	}
 }
+
+func TestQuietAndEmptyInput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fn   func(int) int
+		want bool
+	}{
+		{"silence", func(int) int { return 0 }, false},
+		{"offset", func(int) int { return -512 }, false},
+		{"click", func(i int) int {
+			if i == 1 {
+				return 30000
+			}
+			return 0
+		}, false},
+		{"quiet", func(i int) int { return (i%64 - 32) * 5 }, true},
+		{"quiet inverted", func(i int) int { return (32 - i%64) * 5 }, true},
+	} {
+		b := make([]byte, 32000)
+		for i := 0; i < len(b); i += 2 {
+			v := uint16(tc.fn(i / 2))
+			b[i] = byte(v)
+			b[i+1] = byte(v >> 8)
+		}
+		if voice(b) != tc.want {
+			t.Error(tc.name)
+		}
+	}
+}

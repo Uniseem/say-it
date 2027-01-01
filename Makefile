@@ -1,4 +1,4 @@
-.PHONY: server web models mac test
+.PHONY: server web models mac test speechcheck
 APP = build/Say It.app/Contents
 
 server: web
@@ -19,6 +19,12 @@ mac: models
 	codesign --force --sign - "build/Say It.app"
 	codesign --verify --strict "build/Say It.app"
 
+speechcheck: server mac
+	swiftc -O scripts/qa/voice.swift -o build/say-it-voice
+	go build -trimpath -o build/speechcheck ./cmd/speechcheck
+
 test: web
 	go vet ./...
-	go test ./...
+	mkdir -p build/unit
+	go test -c -o build/unit/ ./internal/... ./cmd/speechcheck
+	@set -e; unset SAYIT_LIVE_KEY SAYIT_DEEPSEEK_KEY; for exe in build/unit/*.test; do "$$exe"; done

@@ -17,6 +17,14 @@ import (
 	"time"
 )
 
+func testEditor(t *testing.T) models {
+	t.Helper()
+	key := os.Getenv("SAYIT_DEEPSEEK_KEY")
+	if key == "" {
+		t.Skip("optional live DeepSeek test")
+	}
+	return models{Model: "deepseek-flash", LLMKey: key, Base: "https://api.deepseek.com"}
+}
 func TestLiveSession(t *testing.T) {
 	key := os.Getenv("SAYIT_LIVE_KEY")
 	if key == "" {
@@ -31,7 +39,7 @@ func TestLiveSession(t *testing.T) {
 	defer a.Close()
 	c := a.models()
 	c.ASRKey = key
-	c.LLMKey = key
+	c.LLMKey = testEditor(t).LLMKey
 	if e = a.set("models", c); e != nil {
 		t.Fatal(e)
 	}
@@ -148,6 +156,7 @@ func TestLiveEdit(t *testing.T) {
 	if key == "" {
 		t.Skip("optional selection test")
 	}
+	cfg := testEditor(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	pcm := synthesize(t, ctx, key, "这个拼错了，应该写成 G I T E A，只有首字母大写。")
@@ -157,7 +166,7 @@ func TestLiveEdit(t *testing.T) {
 	}
 	st := Start{Mode: "edit", Style: "自然", Selection: "Git Tea", Format: "纯文本"}
 	for _, terms := range [][]Term{nil, {{Word: "Gitea", Enabled: true}}} {
-		final, e := rewrite(ctx, models{Model: "qwen-plus", LLMKey: key, Base: "https://dashscope.aliyuncs.com/compatible-mode/v1"}, Settings{Language: "zh-Hans", Terms: terms}, st, raw, "", "", func(string, string) {})
+		final, e := rewrite(ctx, cfg, Settings{Language: "zh-Hans", Terms: terms}, st, raw, "", "", func(string, string) {})
 		t.Log("dictionary", len(terms), "command", raw, "replacement", final)
 		if e != nil || final != "Gitea" {
 			t.Errorf("unexpected replacement: %q, error %v", final, e)
@@ -166,10 +175,7 @@ func TestLiveEdit(t *testing.T) {
 }
 
 func TestLiveSpellings(t *testing.T) {
-	key := os.Getenv("SAYIT_LIVE_KEY")
-	if key == "" {
-		t.Skip("optional live agent test")
-	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	rows := make([]Record, 10)
@@ -177,20 +183,17 @@ func TestLiveSpellings(t *testing.T) {
 		rows[i] = Record{Start: Start{Selection: "明天开会"}, Raw: "改成正式语气", Text: "会议将于明天召开。"}
 	}
 	rows[0] = Record{Start: Start{Selection: "Git Tea"}, Raw: "这个拼错了，是 G I T E A，首字母大写", Text: "Gitea"}
-	props, e := review(ctx, models{Model: "qwen-plus", LLMKey: key, Base: "https://dashscope.aliyuncs.com/compatible-mode/v1"}, rows)
+	props, e := review(ctx, testEditor(t), rows)
 	if e != nil || len(props) != 1 || props[0].Word != "Gitea" || props[0].Position != 1 {
 		t.Fatal(props, e)
 	}
 }
 
 func TestLiveAmbiguousSpelling(t *testing.T) {
-	key := os.Getenv("SAYIT_LIVE_KEY")
-	if key == "" {
-		t.Skip("optional correction replay")
-	}
+
 	st := Start{Mode: "edit", Style: "自然", Selection: "Git Tea", Format: "纯文本"}
 	for _, words := range [][]Term{nil, {{Word: "Gitea", Enabled: true}}} {
-		final, e := rewrite(t.Context(), models{Model: "qwen-plus", LLMKey: key, Base: "https://dashscope.aliyuncs.com/compatible-mode/v1"}, Settings{Language: "zh-Hans", Terms: words}, st, "这个拼错了，应该写成JITEA，只有首字母大写。", "", "", func(string, string) {})
+		final, e := rewrite(t.Context(), testEditor(t), Settings{Language: "zh-Hans", Terms: words}, st, "这个拼错了，应该写成JITEA，只有首字母大写。", "", "", func(string, string) {})
 		t.Log("ambiguous G/J replay", len(words), final)
 		if e != nil || len(words) > 0 && final != "Gitea" {
 			t.Errorf("unexpected replacement %q, error %v", final, e)
@@ -199,11 +202,8 @@ func TestLiveAmbiguousSpelling(t *testing.T) {
 }
 
 func TestLiveClauseRestart(t *testing.T) {
-	key := os.Getenv("SAYIT_LIVE_KEY")
-	if key == "" {
-		t.Skip("optional spoken correction replay")
-	}
-	c := models{Base: "https://dashscope.aliyuncs.com/compatible-mode/v1", Model: "qwen-plus", LLMKey: key}
+
+	c := testEditor(t)
 	st := Start{Mode: "dictate", Format: "纯文本", Style: "自然"}
 	const source = "午饭订在一楼。啊，一楼在装修，改到三楼靠窗的包间。"
 	const prior = "午饭订在三楼靠窗的包间。"

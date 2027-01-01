@@ -39,6 +39,11 @@ func (s Start) Validate() error {
 	return nil
 }
 
+const (
+	AccountOverdue  = "模型服务已欠费，请核对账户余额"
+	PaymentRequired = "模型服务余额或额度不足（402）"
+)
+
 type Event struct {
 	Kind, Text string
 	Source     string `json:",omitempty"`

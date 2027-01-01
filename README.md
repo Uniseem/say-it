@@ -32,7 +32,9 @@ A single session lasts up to five minutes. If streaming fails, the client retain
 
 Install a Codex CLI with app-server support for ephemeral threads and isolated dynamic tools on the server. Every ten confirmed selection edits start a new review. The configured LLM must also accept Responses API tool calls. With an incompatible runtime or model the queue waits, and manual terms still work. Ordinary dictation and copy-only results never enter the queue.
 
-Run `make test` for offline model tests and the console build. Run `go test -race ./...` on a supported host. For optional, billable synthetic tests, run `make models` and provide a Model Studio key through `SAYIT_LIVE_KEY` in the environment, then run `go test -count=1 -v ./internal/asr ./internal/server`. These tests use local preview, TTS, real-time and file ASR, Qwen Plus and Codex CLI. They do not exercise a physical microphone or another application's input field.
+The default editor is [DeepSeek Flash](https://api-docs.deepseek.com/quick_start/pricing/). Both editing and Codex review use non-thinking mode. This setting applies to new instances. Saved endpoints are unchanged.
+
+Run `make test` to build and run the offline test binaries and build the console. See [speech checks](docs/design/speech-checks.md) for metered tests through the compiled macOS client and server, reproducible audio cases, and the dictionary review queue.
 
 ## Design documents
 

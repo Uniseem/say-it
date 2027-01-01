@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Uniseem/say-it/internal/asr"
 	"github.com/Uniseem/say-it/internal/client"
 	. "github.com/Uniseem/say-it/internal/protocol"
 	"net/http"
@@ -164,7 +165,9 @@ func TestAmbiguousContinuation(t *testing.T) {
 		var payload struct{ Messages []struct{ Content string } }
 		json.NewDecoder(r.Body).Decode(&payload)
 		var fields map[string]any
-		json.Unmarshal([]byte(payload.Messages[1].Content), &fields)
+		if err := json.NewDecoder(strings.NewReader(payload.Messages[1].Content)).Decode(&fields); err != nil {
+			t.Error(err)
+		}
 		if calls.Add(1) == 1 && fields["new_speech"] != "改到杭州。" {
 			t.Error("missing speech boundary")
 		}
@@ -181,5 +184,95 @@ func TestAmbiguousContinuation(t *testing.T) {
 	}
 	if text, ok := joinDraft("在杭州开会。", "[[APPEND]]带上资料。", true); !ok || text != "在杭州开会。带上资料。" {
 		t.Error(text)
+	}
+}
+
+func TestFullDictionaryAndNonThinkingMode(t *testing.T) {
+	var terms []Term
+	for i := 0; i < 200; i++ {
+		terms = append(terms, Term{Word: fmt.Sprintf("entry-%03d", i), Enabled: true})
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model    string
+			Thinking struct{ Type string }
+			Messages []struct{ Content string }
+		}
+		if e := json.NewDecoder(r.Body).Decode(&body); e != nil || len(body.Messages) != 2 {
+			t.Error("invalid chat request")
+			return
+		}
+		if body.Thinking.Type != "disabled" || body.Model != "deepseek-flash" {
+			t.Error("unexpected editor configuration")
+		}
+		var input struct {
+			Dictionary []string
+			Transcript string
+			Selected   string `json:"selected_text"`
+			New        string `json:"new_speech"`
+		}
+		if e := json.NewDecoder(strings.NewReader(body.Messages[1].Content)).Decode(&input); e != nil {
+			t.Error(e)
+			return
+		}
+		if len(input.Dictionary) != len(terms) {
+			t.Error("partial dictionary")
+			return
+		}
+		for i, x := range terms {
+			if x.Word != input.Dictionary[i] {
+				t.Error("different spelling")
+				return
+			}
+		}
+		switch {
+		case input.Selected != "":
+			if input.Transcript != "" {
+				t.Error("unexpected dictation in an edit")
+			}
+		case input.Transcript == "":
+			t.Error("missing transcript")
+		}
+		answer := "ok"
+		if input.New != "" {
+			answer = "[[APPEND]]ok"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(M{"choices": []M{{"message": M{"content": answer}, "finish_reason": "stop"}}})
+	}))
+	defer srv.Close()
+	for _, test := range []struct {
+		start           Start
+		previous, clean string
+	}{
+		{Start{Mode: "dictate"}, "", ""},
+		{Start{Mode: "dictate"}, "first", "one"},
+		{Start{Mode: "edit", Selection: "original"}, "", ""},
+	} {
+		if _, err := rewrite(t.Context(), models{Base: srv.URL, Model: "deepseek-flash"}, Settings{Terms: terms}, test.start, "first second", test.previous, test.clean, func(string, string) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStudioFlash(t *testing.T) {
+	c := models{Base: "https://dashscope.aliyuncs.com/compatible-mode/v1", Model: "deepseek-v4.1-flash-1214"}
+	body := editorRequest(c, "instruction", "data")
+	if body["enable_thinking"] != false || body["thinking"] != nil || body["model"] != c.Model {
+		t.Fatal("invalid Model Studio parameters")
+	}
+	for _, status := range []asr.ProviderStatus{402, 429, 503} {
+		if msg := publicError(fmt.Errorf("model: %w", status)); !strings.Contains(msg, fmt.Sprint(int(status))) {
+			t.Error(status, msg)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"delta":{"reasoning_content":"unexpected","content":"draft"},"finish_reason":"stop"}]}`)
+	}))
+	defer srv.Close()
+	c.Base = srv.URL
+	if err := chat(t.Context(), c, "instruction", "data", func(string) { t.Error("published reasoning response") }); err == nil {
+		t.Error("accepted reasoning")
 	}
 }

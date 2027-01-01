@@ -51,7 +51,7 @@ func (s *store) set(k string, v any) error {
 	return e
 }
 func (s *store) models() models {
-	m := models{Region: "cn-beijing", Base: "https://dashscope.aliyuncs.com/compatible-mode/v1", Model: "qwen-plus"}
+	m := models{Region: "cn-beijing", Base: "https://api.deepseek.com", Model: "deepseek-flash"}
 	s.get("models", &m)
 	return m
 }

@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -147,7 +148,7 @@ func (c Client) Record(ctx context.Context, s Start, audio <-chan []byte, option
 	down := false
 	var retry <-chan time.Time
 	var watch <-chan time.Time
-	var stopped bool
+	var stopped, recognized bool
 	var tries int
 	lost := func() {
 		halt()
@@ -175,7 +176,11 @@ func (c Client) Record(ctx context.Context, s Start, audio <-chan []byte, option
 			return
 		case <-watch:
 			lost()
-		case <-retryClick:
+		case _, open := <-retryClick:
+			if !open {
+				retryClick = nil
+				continue
+			}
 			if !stopped {
 				continue
 			}
@@ -203,9 +208,11 @@ func (c Client) Record(ctx context.Context, s Start, audio <-chan []byte, option
 				audio = nil
 				stopped = true
 				if preview != nil {
-					emit(Event{Kind: "local", Text: preview.Feed(nil)})
+					local := preview.Feed(nil)
+					recognized = recognized || strings.TrimSpace(local) != ""
+					emit(Event{Kind: "local", Text: local})
 				}
-				if len(pcm) == 0 || !voice(pcm) {
+				if len(pcm) == 0 || (!recognized && !voice(pcm)) {
 					emit(Event{Kind: "empty", Text: "没有检测到语音"})
 					return
 				}
@@ -216,6 +223,13 @@ func (c Client) Record(ctx context.Context, s Start, audio <-chan []byte, option
 					watch = time.After(20 * time.Second)
 				}
 				continue
+			}
+			if len(b) == 0 {
+				continue
+			}
+			if len(b)%2 != 0 {
+				emit(Event{Kind: "error", Text: "录音数据不完整"})
+				return
 			}
 			if len(pcm)+len(b) > 9600000 {
 				emit(Event{Kind: "error", Text: "超过录音上限"})
@@ -261,6 +275,9 @@ func (c Client) Record(ctx context.Context, s Start, audio <-chan []byte, option
 			if p.seq != seq {
 				continue
 			}
+			if p.ev.Kind == "asr" && strings.TrimSpace(p.ev.Text) != "" {
+				recognized = true
+			}
 			switch p.ev.Kind {
 			case "recover", "busy":
 				lost()
@@ -291,15 +308,26 @@ func (c Client) Record(ctx context.Context, s Start, audio <-chan []byte, option
 		}
 	}
 }
+
+// Remove the DC component per 20 ms block. A single click or a constant
+// offset is not speech. Both decoders can independently confirm a quiet voice.
 func voice(b []byte) bool {
-	n := 0
-	for i := 1; i < len(b); i += 2 {
-		if int8(b[i]) > 1 || int8(b[i]) < -1 {
-			n++
-			if n > 100 {
+	const window = 320
+	active := 0
+	for len(b) >= 2*window {
+		var sum, squares int64
+		for i := 0; i < window*2; i += 2 {
+			x := int64(int16(binary.LittleEndian.Uint16(b[i:])))
+			sum += x
+			squares += x * x
+		}
+		if squares*window-sum*sum >= window*window*64*64 {
+			active++
+			if active >= 3 {
 				return true
 			}
 		}
+		b = b[2*window:]
 	}
 	return false
 }

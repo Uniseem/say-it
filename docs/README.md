@@ -8,6 +8,7 @@ See the [project overview](../README.md) for repository status and [AGENTS.md](.
 
 - [Single-user server and model setup](design/server.md) covers first login, address handling, the Web console and Qwen speech recognition.
 - [Qwen integration measurements](design/qwen-validation.md) covers synthesized dialogue, interrupted streams, file recovery and long recordings.
+- [Speech checks](design/speech-checks.md) describes the executable test runner, fixture coverage, metrics and limits.
 - [Desktop dictation and voice editing](design/dictation.md) covers mode selection, sending selected text to the server, streaming, recovery and safe replacement.
 - [Personal dictionary and batch review](design/vocabulary.md) covers the 10-edit trigger, what the agent can see, and the 200-entry limit.
 - [Writing styles, output formats and sync](design/writing-preferences.md) covers live switching, global preferences, conflict resolution and version history.

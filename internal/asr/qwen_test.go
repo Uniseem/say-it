@@ -155,8 +155,9 @@ func TestFileSilenceProbe(t *testing.T) {
 	}{
 		{"silent SSE", "event: error\ndata: " + empty + "\n\n", make([]byte, Second), nil},
 		{"silent JSON", empty, make([]byte, Second), nil},
-		{"voiced", empty, bytes.Repeat([]byte{8}, Second), incomplete},
-		{"bad request", `{"code":"CLIENT_ERROR","message":"invalid audio"}`, make([]byte, Second), statusError(400)},
+		{"voiced", empty, bytes.Repeat([]byte{8}, Second), ErrIncomplete},
+		{"overdue", `{"code":"Arrearage","message":"private detail"}`, make([]byte, 15*Second), ErrArrearage},
+		{"bad request", `{"code":"CLIENT_ERROR","message":"invalid audio"}`, make([]byte, Second), ProviderStatus(400)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -169,5 +170,67 @@ func TestFileSilenceProbe(t *testing.T) {
 				t.Fatalf("got %q, %v, want empty text and %v", text, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestSilentSentenceSequence(t *testing.T) {
+	var r recognition
+	var got []string
+	update := func(s string, final bool) {
+		if final {
+			got = append(got, s)
+		}
+	}
+	for _, x := range []struct {
+		id   int
+		word string
+		end  bool
+	}{
+		{1, "", false}, {1, "", true}, {2, "明", false}, {2, "明天", true}, {2, "明天", true}, {3, "", true}, {4, "开会", true}, {5, "", true},
+	} {
+		if e := r.apply(x.id, x.word, x.end, update); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if strings.Join(got, "/") != "明天/明天开会" || r.pending || r.last != 5 {
+		t.Fatal(r, got)
+	}
+	if r.apply(7, "遗漏", true, update) == nil {
+		t.Fatal("true gaps must still fail")
+	}
+	if e := r.apply(6, "部分", false, update); e != nil || !r.pending {
+		t.Fatal(e)
+	}
+	if r.apply(6, "", true, update) == nil {
+		t.Fatal("unconfirmed provisional text")
+	}
+}
+
+func TestNoTinyFinalRequest(t *testing.T) {
+	for _, n := range []int{Segment + 2, Segment + Second/20, 2*Segment + 2, Max - 2} {
+		p := make([]byte, n)
+		parts := Parts(p, Segment)
+		if !bytes.Equal(bytes.Join(parts, nil), p) {
+			t.Fatal("lost audio")
+		}
+		for _, part := range parts {
+			if len(part) < Second || len(part) > Segment {
+				t.Fatal(n, len(part))
+			}
+		}
+	}
+}
+
+func TestOverdueStopsSplitting(t *testing.T) {
+	var attempts atomic.Int32
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, "data: {\"code\":\"Arrearage\",\"message\":\"private detail\"}\n")
+	}))
+	defer h.Close()
+	_, err := (Qwen{FileURL: h.URL}).Recover(t.Context(), bytes.Repeat([]byte{8}, Segment), func(string, bool) { t.Error("unexpected text") })
+	if err != ErrArrearage || attempts.Load() != 1 {
+		t.Fatal(err, attempts.Load())
 	}
 }
