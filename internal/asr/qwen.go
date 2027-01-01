@@ -54,6 +54,20 @@ type statusError int
 func (e statusError) Error() string { return fmt.Sprintf("provider HTTP %d", int(e)) }
 
 var incomplete = errors.New("incomplete file recognition")
+var noWords = errors.New("no speech recognized")
+
+// Model Studio returns HTTP 400 for silence, including the connection probe.
+func silenceResponse(body io.Reader) bool {
+	scan := bufio.NewScanner(io.LimitReader(body, 8192))
+	for scan.Scan() {
+		data := bytes.TrimSpace(bytes.TrimPrefix(scan.Bytes(), []byte("data:")))
+		var response struct{ Code, Message string }
+		if json.Unmarshal(data, &response) == nil && response.Code == "CLIENT_ERROR" && response.Message == "ASR_RESPONSE_HAVE_NO_WORDS" {
+			return true
+		}
+	}
+	return false
+}
 
 var HTTP = &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
@@ -76,6 +90,9 @@ func Events(ctx context.Context, url, key string, payload []byte, fn func([]byte
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		if resp.StatusCode == http.StatusBadRequest && silenceResponse(resp.Body) {
+			return noWords
+		}
 		return statusError(resp.StatusCode)
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
@@ -224,6 +241,12 @@ func (q Qwen) filePart(ctx context.Context, part []byte, out string, update Upda
 		update(out+last, false)
 		return nil
 	})
+	if errors.Is(err, noWords) {
+		if Voiced(part) {
+			return "", incomplete
+		}
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}

@@ -145,3 +145,29 @@ func TestRecoverShorterRetry(t *testing.T) {
 		t.Fatal(got, e, n.Load())
 	}
 }
+
+func TestFileSilenceProbe(t *testing.T) {
+	const empty = `{"code":"CLIENT_ERROR","message":"ASR_RESPONSE_HAVE_NO_WORDS"}`
+	for _, tc := range []struct {
+		name, body string
+		pcm        []byte
+		want       error
+	}{
+		{"silent SSE", "event: error\ndata: " + empty + "\n\n", make([]byte, Second), nil},
+		{"silent JSON", empty, make([]byte, Second), nil},
+		{"voiced", empty, bytes.Repeat([]byte{8}, Second), incomplete},
+		{"bad request", `{"code":"CLIENT_ERROR","message":"invalid audio"}`, make([]byte, Second), statusError(400)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, tc.body)
+			}))
+			defer ts.Close()
+			text, err := (Qwen{FileURL: ts.URL}).Recover(t.Context(), tc.pcm, func(string, bool) { t.Error("unexpected partial") })
+			if text != "" || err != tc.want {
+				t.Fatalf("got %q, %v, want empty text and %v", text, err, tc.want)
+			}
+		})
+	}
+}
