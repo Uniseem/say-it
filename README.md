@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Say It is an open-source, self-hosted dictation project for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The Go desktop client uses MyGo and runs TinyASR locally. The Go server serves the React and Astryx console and connects to two models. Qwen-Audio-4 transcribes audio. A separate language model edits the transcript or applies a spoken instruction to the selection.
+Say It is an open-source, self-hosted dictation project for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The macOS client uses SwiftUI and AppKit. The Windows client uses C#, WinUI 3 and Win32. Both run TinyASR locally. The Go server serves the React and Astryx console and connects to two models. Qwen-Audio-4 transcribes audio. A separate language model edits the transcript or applies a spoken instruction to the selection.
 
 ## Run the development build
 
@@ -19,10 +19,10 @@ The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for H
 
 ## Desktop
 
-Install Rust with Cargo and the native platform build tools. The build fetches the [pinned TinyASR source and model packs](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31), checks Git blob IDs and builds the native library. The included packs cover Simplified and Traditional Chinese, English, Russian and Ukrainian.
+Desktop builds use Python 3, Rust with Cargo and the native platform tools. Neither desktop client requires Go. The build fetches the [pinned TinyASR source and model packs](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31), checks Git blob IDs and builds the native library. The included packs cover Simplified and Traditional Chinese, English, Russian and Ukrainian.
 
-- **macOS** — Run `make mac` on a Mac with Xcode Command Line Tools. Open `build/Say It.app`. This is an ad hoc signed development build.
-- **Windows** — Run `./scripts/build-windows.ps1` in PowerShell with the Rust MSVC toolchain and C++ build tools. Keep `build/models` beside `build/sayit.exe`. A cross-compiled Go executable alone lacks the local preview library.
+- **macOS** — Run `make mac` locally with the macOS 26 SDK and Xcode Command Line Tools. The app targets macOS 13 or later. Open `build/Say It.app`. This is an ad hoc signed development build.
+- **Windows** — Dispatch **Windows desktop** on `main` in Gitea Actions. The `nl-windows` runner builds the x64 app with .NET 8, the Windows App SDK, Rust MSVC and Visual Studio C++ tools. Extract the entire `Say-It-Windows-x64.zip` archive and launch `sayit.exe`. Keep the DLLs and the `models` folder alongside it.
 
 Sign in, select a microphone and shortcut, then enable recording. The default is hold Option/Alt + Shift + Space. Turn off hold mode to toggle recording. Press Escape to cancel. Select text first to edit it. The overlay streams corrections and pastes the final result once. If the target changes or cannot be verified, use Copy. The local insertion button is available only for delayed or failed dictation.
 
@@ -33,6 +33,8 @@ A single session lasts up to five minutes. If streaming fails, the client retain
 Install a Codex CLI with app-server support for ephemeral threads and isolated dynamic tools on the server. Every ten confirmed selection edits start a new review. The configured LLM must also accept Responses API tool calls. With an incompatible runtime or model the queue waits, and manual terms still work. Ordinary dictation and copy-only results never enter the queue.
 
 The default editor is [DeepSeek Flash](https://api-docs.deepseek.com/quick_start/pricing/). Both editing and Codex review use non-thinking mode. This setting applies to new instances. Saved endpoints are unchanged.
+
+Run `make check-mac` on the Mac to test the compiled Swift app against a loopback WebSocket server. The Windows workflow runs `sayit.exe --verify-offline` before packaging.
 
 Run `make test` to build and run the offline test binaries and build the console. See [speech checks](docs/design/speech-checks.md) for metered tests through the compiled macOS client and server, reproducible audio cases, and the dictionary review queue.
 

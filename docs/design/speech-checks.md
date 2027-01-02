@@ -6,7 +6,7 @@ English · [简体中文](../zh/design/speech-checks.md)
 
 `make speechcheck` builds the macOS application, the standalone server with the Web console, a macOS voice helper and the Go runner. The runner starts an isolated loopback server on a random port and a desktop process for each worker. Each instance accepts a single recording at a time. The runner sets a random password, signs in, configures models and submits settings through the same HTTP endpoints as the console.
 
-The application accepts 16 kHz mono PCM16 through a private pipe in `--replay-stdin` mode. It uses the desktop preview library, recording transport, stream handlers and revision logic. The runner supplies selections and observes the result before paste. Live cases use the audio clock and WebSocket ASR. File cases enter the recovery path directly. The two intentional network failures instead break a real WebSocket connection during capture.
+The application accepts 16 kHz mono PCM16 through a private pipe in `--replay-stdin` mode. It uses the Swift client’s preview library, WebSocket transport and recovery logic. The test reads stream events directly, bypassing the visual revision animation. The runner supplies selections and observes the result before paste. Live cases use the audio clock and WebSocket ASR. File cases enter the recovery path directly. The two intentional network failures instead break a real WebSocket connection during capture.
 
 This setup does not exercise physical microphones, global shortcuts, native focus detection, system permissions, third-party editors or the animation frame rate. Parallel throughput measurements do not predict single-user latency.
 

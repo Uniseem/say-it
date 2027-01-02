@@ -4,7 +4,7 @@ These rules apply throughout `Uniseem/say-it`. Put module-specific commands and 
 
 ## Project context
 
-Start with the [README](README.md) and [documentation index](docs/README.md). Read only the specifications, designs, decisions and active plans relevant to the task. Use Go for the server and the native MyGo desktop. Keep the React and Astryx console under `web/`. Run `make test` for the console, vet and offline Go tests. See the README for native builds and optional metered tests.
+Start with the [README](README.md) and [documentation index](docs/README.md). Read only the specifications, designs, decisions and active plans relevant to the task. Use Go for the server. Build the macOS client in Swift with SwiftUI and AppKit under `native/macos/`. Build the Windows client in C# with WinUI 3 and Win32 under `native/windows/`. Keep both desktop runtimes independent of Go. Keep the React and Astryx console under `web/`. Run `make test` for the console, vet and offline Go tests. See the README for native builds and optional metered tests.
 
 ## Language and documentation
 

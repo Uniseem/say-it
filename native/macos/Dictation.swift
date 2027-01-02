@@ -1,0 +1,295 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+extension Model {
+    func keyEvent(_ id: UInt32, _ pressed: Bool) {
+        guard active && !recordingKey else { return }
+        if id == 2 {
+            if pressed { pasteLast() }
+            return
+        }
+        if !pressed {
+            if device.hold { stop() }
+            return
+        }
+        if speech != nil {
+            if !device.hold { stop() }
+            return
+        }
+        endTest()
+        let dest = Target.current(read: true)
+        guard !dest.blocked, dest.text.count <= 2000 else {
+            message = dest.blocked ? "受保护或无法确认的输入框不能录音。" : "选区超过 2,000 字，请缩短后重试。"
+            NSSound.beep()
+            return
+        }
+        let info = Start(
+            Mode: dest.length > 0 ? "edit" : "dictate", Selection: dest.text,
+            Style: settings.key(device.style), Format: device.format)
+        let s = Speech(service, info)
+        do {
+            try mic.start(device.mic) { [weak self, weak s] bytes, peak in
+                DispatchQueue.main.async {
+                    guard let self, let s, self.speech === s, self.stopped == nil else { return }
+                    self.level = peak
+                    s.append(bytes)
+                }
+            }
+        } catch {
+            message = error.localizedDescription
+            return
+        }
+        speech = s
+        target = dest
+        selection = dest.text
+        stage = selection.isEmpty ? "正在听写" : "正在修改选区"
+        running = true
+        expanded = false
+        started = Date()
+        elapsed = "00:00"
+        display = "请说话…"
+        previous = ""
+        editBase = ""
+        stopped = nil
+        canRetry = false
+        canLocal = false
+        canCopy = false
+        result = ""
+        submitted = false
+        noticeUntil = .distantPast
+        s.event = { [weak self, weak s] e in
+            guard let self, let s, self.speech === s else { return }
+            self.receive(e, s)
+        }
+        s.begin(language: language)
+        if device.startSound { NSSound(named: "Tink")?.play() }
+        panel(true)
+    }
+
+    func pasteLast() {
+        let dest = Target.current(read: false)
+        guard speech == nil, !last.isEmpty, dest.editable, dest.length == 0, Clipboard.paste(last) else {
+            NSSound.beep()
+            return
+        }
+    }
+
+    func tick() {
+        guard let s = speech else { return }
+        if CGEventSource.keyState(.combinedSessionState, key: 53) {
+            cancel()
+            return
+        }
+        if running {
+            let n = Int(Date().timeIntervalSince(started))
+            if n >= 300 {
+                stop()
+                return
+            }
+            let value = String(format: "%02d:%02d", n / 60, n % 60)
+            if elapsed != value {
+                elapsed = value
+                if n >= 270 { stage = "剩余 \(300-n) 秒" }
+            }
+            if IsSecureEventInputEnabled() {
+                cancel()
+                message = "已切换到敏感输入框，录音已取消。"
+            }
+        } else if let stopped, selection.isEmpty, !s.local.isEmpty, result.isEmpty, !canLocal,
+            Date().timeIntervalSince(stopped) > 3
+        {
+            canLocal = true
+            panel(true)
+        }
+        s.checkTimeout()
+    }
+
+    func stop() {
+        guard running, let s = speech else { return }
+        running = false
+        stopped = Date()
+        mic.stop()
+        level = 0
+        stage = "正在识别"
+        if selection.isEmpty {
+            target = Target.current(read: false)
+            if target.blocked {
+                cancel()
+                message = "输入目标受保护，已取消。"
+                return
+            }
+        }
+        if device.endSound { NSSound(named: "Pop")?.play() }
+        s.stop()
+    }
+
+    func updateText(_ text: String, from: String = "", hold: Double = 0.42) {
+        guard !text.isEmpty else { return }
+        revision += 1
+        let id = revision
+        previous = from == text ? "" : from
+        display = text
+        panel(true)
+        if !previous.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + hold) { [weak self] in
+                guard let self, self.revision == id else { return }
+                self.previous = ""
+                self.panel(true)
+            }
+        }
+    }
+    func receive(_ e: Event, _ s: Speech) {
+        switch e.Kind {
+        case "local": if s.raw.isEmpty { updateText(e.Text) }
+        case "asr":
+            let text = s.transcript
+            updateText(text, from: display == "请说话…" || text.hasPrefix(display) ? "" : display)
+        case "segment": updateText(s.transcript, from: display, hold: 0.68)
+        case "editing":
+            stage = "正在整理"
+            editBase = selection.isEmpty ? s.transcript : selection
+        case "preview": updateText(e.Text, from: editBase)
+        case "offline", "recovering", "notice": stage = e.Text
+        case "retry", "error", "empty":
+            stop()
+            stage = e.Text
+            canRetry = e.Kind == "retry"
+            canLocal = selection.isEmpty && !s.local.isEmpty
+            panel(true)
+        case "result": insert(e.Text, local: false)
+        default: break
+        }
+    }
+    func useLocal() {
+        guard let s = speech, canLocal, selection.isEmpty, !s.local.isEmpty, result.isEmpty else { return }
+        s.cancel()
+        submitted = true
+        Task { await s.service.finish(s.start.ID, "cancel") }
+        insert(s.local, local: true)
+    }
+    func insert(_ text: String, local: Bool) {
+        guard let s = speech, result.isEmpty, !text.isEmpty else { return }
+        result = text
+        canRetry = false
+        canLocal = false
+        updateText(text, from: selection.isEmpty ? s.transcript : selection, hold: 0.65)
+        let now = Target.current(read: !selection.isEmpty)
+        guard now.editable, now == target, !selection.isEmpty || now.length == 0, Clipboard.paste(text) else {
+            fallback(s)
+            return
+        }
+        if selection.isEmpty {
+            last = text
+            refreshTray()
+            pasted(s)
+            return
+        }
+        stage = "正在确认替换"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self, self.speech === s else { return }
+            let after = Target.current(read: false)
+            if after.editable && after.identity == now.identity && after.pid == now.pid && after.length == 0 {
+                self.pasted(s)
+            } else {
+                self.fallback(s)
+            }
+        }
+    }
+    func acknowledge(_ s: Speech, _ outcome: String) {
+        guard !submitted else { return }
+        submitted = true
+        Task { await s.service.finish(s.start.ID, outcome) }
+    }
+    func pasted(_ s: Speech) {
+        acknowledge(s, "applied")
+        stage = "已插入"
+        DispatchQueue.main.asyncAfter(deadline: .now() + (previous.isEmpty ? 0.18 : 0.78)) { [weak self] in
+            if self?.speech === s { self?.cancel() }
+        }
+    }
+    func fallback(_ s: Speech) {
+        acknowledge(s, "copy")
+        canCopy = true
+        stage = "请复制到目标位置"
+        panel(true)
+    }
+    func cancel() {
+        guard let s = speech else { return }
+        speech = nil
+        running = false
+        mic.stop()
+        s.cancel()
+        acknowledge(s, "cancel")
+        revision += 1
+        display = ""
+        previous = ""
+        selection = ""
+        result = ""
+        editBase = ""
+        level = 0
+        target = Target()
+        panel(false)
+    }
+}
+
+func styledText(_ old: String, _ new: String, expanded: Bool) -> AttributedString {
+    if old.isEmpty || old == new { return AttributedString(expanded ? new : String(new.suffix(90))) }
+    let x = Array(old)
+    let y = Array(new)
+    var left = 0
+    var right = 0
+    while left < min(x.count, y.count) && x[left] == y[left] { left += 1 }
+    while left + right < min(x.count, y.count) && x[x.count - right - 1] == y[y.count - right - 1] {
+        right += 1
+    }
+    var result = AttributedString(String(y.prefix(left).suffix(expanded ? left : 20)))
+    let before = Array(x[left..<(x.count - right)])
+    let after = Array(y[left..<(y.count - right)])
+    func append(_ s: String, _ mode: Int) {
+        var part = AttributedString(s)
+        if mode < 0 {
+            part.foregroundColor = Color.red
+            part.strikethroughStyle = .single
+            part.backgroundColor = Color.red.opacity(0.13)
+        }
+        if mode > 0 {
+            part.foregroundColor = Color.green
+            part.backgroundColor = Color.green.opacity(0.15)
+        }
+        result.append(part)
+    }
+    if before.count * after.count <= 65536 && !before.isEmpty && !after.isEmpty {
+        let diff = after.difference(from: before)
+        var removed = Set<Int>()
+        var added = Set<Int>()
+        for change in diff {
+            switch change {
+            case .remove(let i, _, _): removed.insert(i)
+            case .insert(let j, _, _): added.insert(j)
+            }
+        }
+        var i = 0
+        var j = 0
+        while i < before.count || j < after.count {
+            if removed.contains(i) {
+                append(String(before[i]), -1)
+                i += 1
+            } else if added.contains(j) {
+                append(String(after[j]), 1)
+                j += 1
+            } else if j < after.count {
+                append(String(after[j]), 0)
+                i += 1
+                j += 1
+            } else {
+                break
+            }
+        }
+    } else {
+        append(String(before.prefix(expanded ? before.count : 22)), -1)
+        append(String(after.prefix(expanded ? after.count : 42)), 1)
+    }
+    append(String(y.suffix(right).prefix(expanded ? right : 18)), 0)
+    return result
+}

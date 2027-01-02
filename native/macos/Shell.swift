@@ -1,0 +1,246 @@
+import AppKit
+import SwiftUI
+
+struct DragHandle: NSViewRepresentable {
+    final class Handle: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    }
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) {}
+}
+
+struct Overlay: View {
+    @ObservedObject var m: Model
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                HStack {
+                    Image(systemName: "line.3.horizontal")
+                    Text(m.stage).fontWeight(.semibold).lineLimit(2)
+                    Spacer()
+                    Text(m.elapsed).monospacedDigit().foregroundStyle(.secondary)
+                }.overlay { DragHandle() }
+                if m.canCopy {
+                    Button("复制") { if Clipboard.copy(m.result) { m.cancel() } else { m.stage = "复制失败，请重试" } }
+                        .buttonStyle(.borderedProminent)
+                }
+                if m.canRetry {
+                    Button("重试") {
+                        m.canRetry = false
+                        m.stage = "正在重试"
+                        m.speech?.retryNow()
+                    }
+                }
+                if m.running { Button("结束") { m.stop() }.buttonStyle(.borderedProminent) }
+                Button(m.running ? "取消" : "关闭") { m.cancel() }
+            }
+            if !m.selection.isEmpty {
+                Text("选区    " + String(m.selection.prefix(70))).font(.caption).lineLimit(1).foregroundStyle(
+                    .secondary)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(styledText(m.previous, m.display, expanded: m.expanded)).font(.system(size: 17))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentTransition(.interpolate).animation(
+                            .easeOut(duration: 0.175), value: m.display
+                        )
+                        .id("body")
+                }.onChange(of: m.display) { _ in if !m.expanded { proxy.scrollTo("body", anchor: .bottom) } }
+            }
+            HStack {
+                if m.canLocal {
+                    Button("使用本地结果") { m.useLocal() }
+                    Text("停止云端处理并插入").font(.caption).foregroundStyle(.secondary)
+                } else if !m.canCopy && m.result.isEmpty {
+                    Picker("风格", selection: $m.device.style) {
+                        ForEach(m.settings.styles, id: \.self) { Text($0).tag($0) }
+                    }.labelsHidden().frame(width: 124)
+                    Picker("格式", selection: $m.device.format) {
+                        Text("纯文本").tag("纯文本")
+                        Text("Markdown").tag("Markdown")
+                    }.labelsHidden().frame(width: 112)
+                    if m.running {
+                        ProgressView(value: m.level).frame(width: 100)
+                    } else if !m.canRetry {
+                        ProgressView().controlSize(.small)
+                    }
+                } else {
+                    Text(m.canCopy ? "请确认目标位置后手动粘贴。" : "本次听写已完成").font(.caption)
+                }
+                Spacer()
+                Button(m.expanded ? "收起" : "展开") {
+                    m.expanded.toggle()
+                    m.panel(true)
+                }
+            }
+        }.padding(.horizontal, 18).padding(.vertical, 14)
+    }
+}
+
+@MainActor final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let model = Model()
+    private var main: NSWindow!
+    private var panel: NSPanel!
+    private var hasPlacement = false
+    private var icon: NSStatusItem!
+    func applicationDidFinishLaunching(_ note: Notification) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        main = window
+        window.isReleasedWhenClosed = false
+        window.title = "Say It"
+        window.delegate = self
+        window.toolbarStyle = .unified
+        window.contentViewController = NSHostingController(rootView: RootView(m: model))
+        let floating = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 148),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = floating
+        floating.backgroundColor = .clear
+        floating.isOpaque = false
+        floating.hasShadow = true
+        floating.level = .floating
+        floating.hidesOnDeactivate = false
+        floating.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        floating.becomesKeyOnlyIfNeeded = true
+        floating.isMovableByWindowBackground = true
+        let host = NSHostingView(rootView: Overlay(m: model))
+        host.sizingOptions = []
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: floating.contentView!.bounds)
+            glass.cornerRadius = 22
+            glass.contentView = host
+            floating.contentView = glass
+        } else {
+            let effect = NSVisualEffectView(frame: floating.contentView!.bounds)
+            effect.material = .popover
+            effect.state = .active
+            effect.blendingMode = .behindWindow
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = 18
+            effect.layer?.masksToBounds = true
+            effect.addSubview(host)
+            host.frame = effect.bounds
+            host.autoresizingMask = [.width, .height]
+            floating.contentView = effect
+        }
+        icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        icon.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Say It")
+        model.changeWindow = { [weak self] full in self?.size(full) }
+        model.panel = { [weak self] show in self?.showPanel(show) }
+        model.refreshTray = { [weak self] in self?.menu() }
+        model.beginUpdates()
+        installMenus()
+        size(false)
+        menu()
+        open()
+    }
+    private func installMenus() {
+        let bar = NSMenu()
+        let app = NSMenu()
+        let edit = NSMenu()
+        let window = NSMenu()
+        for (title, m) in [("Say It", app), ("编辑", edit), ("窗口", window)] {
+            let item = NSMenuItem()
+            m.title = title
+            bar.addItem(item)
+            item.submenu = m
+        }
+        app.addItem(
+            withTitle: "关于 Say It", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "隐藏 Say It", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(
+            withTitle: "退出 Say It", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for (name, key, action) in [
+            ("撤销", "z", "undo:"), ("重做", "Z", "redo:"), ("剪切", "x", "cut:"), ("复制", "c", "copy:"),
+            ("粘贴", "v", "paste:"), ("全选", "a", "selectAll:"),
+        ] {
+            edit.addItem(withTitle: name, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+        window.addItem(
+            withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.windowsMenu = window
+        NSApp.mainMenu = bar
+    }
+    func menu() {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+        }
+        add("打开 Say It", #selector(open))
+        if !model.service.token.isEmpty {
+            add(model.active ? "暂停快捷键" : "启用快捷键", #selector(toggle))
+            if model.active && !model.last.isEmpty { add("粘贴上次听写", #selector(pasteLast)) }
+            add("录音与快捷键", #selector(settings))
+        }
+        menu.addItem(.separator())
+        add("退出 Say It", #selector(quit))
+        icon.menu = menu
+    }
+    @objc func open() {
+        NSApp.activate(ignoringOtherApps: true)
+        main.makeKeyAndOrderFront(nil)
+    }
+    @objc func toggle() {
+        if model.active {
+            model.pause()
+        } else {
+            model.enable()
+            if !model.active { open() }
+        }
+    }
+    @objc func settings() {
+        model.page = .input
+        open()
+    }
+    @objc func pasteLast() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.model.pasteLast() }
+    }
+    @objc func quit() { NSApp.terminate(nil) }
+    func size(_ full: Bool) {
+        main.contentMinSize = full ? NSSize(width: 730, height: 525) : NSSize(width: 480, height: 460)
+        main.setContentSize(full ? NSSize(width: 810, height: 656) : NSSize(width: 560, height: 520))
+        main.center()
+    }
+    func showPanel(_ show: Bool) {
+        guard show else {
+            panel.orderOut(nil)
+            return
+        }
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
+        let work = screen.visibleFrame
+        let height: CGFloat =
+            model.expanded
+            ? 322
+            : 130 + (model.selection.isEmpty ? 0 : 25)
+                + (model.display.count > 27 || model.display.contains("\n")
+                    || model.display.count + model.previous.count > 32 ? 28 : 0)
+        var frame = panel.frame
+        frame.size = NSSize(width: 560, height: height)
+        if !hasPlacement || !work.intersects(frame) {
+            frame.origin = NSPoint(x: work.midX - 280, y: work.minY + 74)
+        }
+        frame.origin.x = min(max(frame.minX, work.minX), work.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, work.minY), work.maxY - height)
+        hasPlacement = true
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+    func windowWillClose(_ n: Notification) { model.endTest() }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        open()
+        return true
+    }
+    func applicationWillTerminate(_ n: Notification) {
+        model.endTest()
+        model.cancel()
+        model.pause()
+    }
+}

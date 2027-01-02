@@ -1,0 +1,317 @@
+import AVFoundation
+import AppKit
+import SwiftUI
+
+enum Page: String, Identifiable, CaseIterable {
+    case home = "首页"
+    case input = "录音与快捷键"
+    case writing = "写作与格式"
+    case dictionary = "个人词典"
+    case server = "服务与同步"
+    case trial = "练习听写"
+    case help = "使用指南"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .home: return "house"
+        case .input: return "mic"
+        case .writing: return "square.and.pencil"
+        case .dictionary: return "book"
+        case .server: return "icloud"
+        case .trial: return "play.circle"
+        case .help: return "questionmark.circle"
+        }
+    }
+}
+struct Device: Codable {
+    var address = "http://127.0.0.1:8790", style = "自然", format = "纯文本", mic = "系统默认"
+    var hold = true, configured = false, startSound = false, endSound = false
+    var shortcut = Binding(), paste: Binding?
+}
+
+@MainActor final class Model: ObservableObject {
+    @Published var device: Device {
+        didSet {
+            if let data = try? JSONEncoder().encode(device) {
+                UserDefaults.standard.set(data, forKey: "device")
+            }
+        }
+    }
+    @Published var page: Page? = .home
+    @Published var setup = 0
+    @Published var password = ""
+    @Published var address = ""
+    @Published var message = ""
+    @Published var busy = false
+    @Published var settings = Settings()
+    @Published var draft = ""
+    @Published var versions = [Settings]()
+    @Published var agent = ""
+    @Published var pending: Settings?
+    @Published var active = false
+    @Published var testing = false
+    @Published var level = 0.0
+    @Published var keys = Binding()
+    @Published var pasteKey: Binding?
+    @Published var recordingKey = false
+    @Published var stage = ""
+    @Published var display = ""
+    @Published var previous = ""
+    @Published var selection = ""
+    @Published var last = ""
+    @Published var elapsed = ""
+    @Published var running = false
+    @Published var canRetry = false
+    @Published var canCopy = false
+    @Published var canLocal = false
+    @Published var expanded = false
+    var changeWindow: (Bool) -> Void = { _ in }
+    var panel: ((Bool) -> Void) = { _ in }
+    var refreshTray: () -> Void = {}
+    let hotkeys = Hotkeys(), mic = Microphone()
+    var service = Service(address: "")
+    var speech: Speech?, target = Target()
+    var started = Date(), stopped: Date?, noticeUntil = Date.distantPast
+    var revision = 0
+    var submitted = false, result = "", editBase = "", generation = 0
+    var timer: Timer?, syncTimer: Timer?, prefTask: Task<Void, Never>?
+    var compact: Bool { setup < 5 }
+    var language: String { settings.Language.isEmpty ? "zh-Hans" : settings.Language }
+    init() {
+        let data = UserDefaults.standard.data(forKey: "device") ?? Data()
+        let v = (try? JSONDecoder().decode(Device.self, from: data)) ?? Device()
+        device = v
+        keys = v.shortcut
+        pasteKey = v.paste
+        address = v.address
+        setup = v.configured ? 1 : 0
+        hotkeys.action = { [weak self] id, pressed in
+            DispatchQueue.main.async { self?.keyEvent(id, pressed) }
+        }
+    }
+    func beginUpdates() {
+        timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 7, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh(silent: true) }
+        }
+    }
+    func alert(_ title: String, _ detail: String, _ action: String) -> Bool {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = detail
+        a.addButton(withTitle: action)
+        a.addButton(withTitle: "取消")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+    func openConsole() {
+        do { if let url = URL(string: try Service.normalize(address)) { NSWorkspace.shared.open(url) } } catch
+        { message = error.localizedDescription }
+    }
+    func perform(_ action: @escaping () async throws -> Void) {
+        guard !busy else {
+            message = "正在同步，请稍后重试。"
+            return
+        }
+        busy = true
+        message = ""
+        Task {
+            defer { busy = false }
+            do { try await action() } catch { message = error.localizedDescription }
+        }
+    }
+    func login() {
+        guard !password.isEmpty else {
+            message = "请输入登录密码。"
+            return
+        }
+        perform { [self] in
+            let url = try Service.normalize(address)
+            if url.hasPrefix("http://") && !alert("继续使用 HTTP？", "密码、录音和所选文字将通过未加密的连接传输。", "继续连接") { return }
+            var s = Service(address: url)
+            let body = try JSONEncoder().encode(["Password": password])
+            password = ""
+            let auth: [String: String] = try await s.read("login", body)
+            guard let token = auth["token"], !token.isEmpty else { throw ServiceError.message("未收到有效登录凭据。") }
+            s.token = token
+            let v: Settings = try await s.read("settings")
+            service = s
+            address = url
+            device.address = url
+            apply(v)
+            setup = device.configured ? 5 : 2
+            page = .home
+            if device.configured { changeWindow(true) }
+            refreshTray()
+        }
+    }
+    func complete() {
+        setup = 5
+        device.configured = true
+        page = .home
+        changeWindow(true)
+    }
+    func logout() {
+        guard !busy, speech == nil, alert("断开连接？", "快捷键会暂停，已同步的设置将保留在服务端。", "断开连接") else { return }
+        let old = service
+        Task { _ = try? await old.data("logout", Data("{}".utf8)) }
+        prefTask?.cancel()
+        endTest()
+        pause()
+        service = Service(address: "")
+        versions = []
+        pending = nil
+        settings = Settings()
+        draft = ""
+        last = ""
+        agent = ""
+        message = ""
+        setup = 1
+        changeWindow(false)
+        refreshTray()
+    }
+    func apply(_ v: Settings) {
+        settings = v
+        draft = v.Preferences
+        if !v.styles.contains(device.style) { device.style = "自然" }
+    }
+    func refresh(silent: Bool = false) {
+        guard !service.token.isEmpty, !busy, pending == nil, speech == nil, draft == settings.Preferences
+        else { return }
+        let s = service
+        Task {
+            do {
+                let v: Settings = try await s.read("settings")
+                guard s.token == service.token, !busy, draft == settings.Preferences, speech == nil else {
+                    return
+                }
+                if v.Rev > settings.Rev { apply(v) }
+                if !silent { message = "已同步    版本 \(v.Rev)" }
+            } catch { if !silent { message = error.localizedDescription } }
+        }
+    }
+    func save(_ proposed: Settings, then: @escaping () -> Void = {}) {
+        guard pending == nil else {
+            message = "请先处理同步冲突。"
+            return
+        }
+        perform { [self] in
+            var v = proposed
+            v.Device = "macOS"
+            let local = draft
+            let keepDraft = local != settings.Preferences && v.Preferences == settings.Preferences
+            do {
+                let next: Settings = try await service.read("settings", JSONEncoder().encode(v))
+                let recent = draft
+                apply(next)
+                if recent != local || keepDraft { draft = recent }
+                message = "已同步    版本 \(next.Rev)"
+                then()
+            } catch ServiceError.conflict {
+                let remote: Settings = try await service.read("settings")
+                pending = remote
+                message = "其他设备有更新，请确认后重新保存。"
+            }
+        }
+    }
+    func saveDraft() {
+        prefTask?.cancel()
+        prefTask = Task {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            while busy && !Task.isCancelled { try? await Task.sleep(nanoseconds: 150_000_000) }
+            guard !Task.isCancelled, draft != settings.Preferences, !service.token.isEmpty, pending == nil
+            else { return }
+            var v = settings
+            v.Preferences = draft
+            save(v)
+        }
+    }
+    func history() {
+        perform { [self] in versions = (try await service.read("versions") as [Settings]?) ?? [] }
+    }
+    func review() {
+        perform { [self] in
+            struct Report: Decodable { var Agent: String }
+            let r: Report = try await service.read("models")
+            agent = r.Agent.replacingOccurrences(of: "\u{00b7}", with: "  ")
+        }
+    }
+    func access() {
+        Task {
+            if !(await AVCaptureDevice.requestAccess(for: .audio)) {
+                NSWorkspace.shared.open(
+                    URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
+                )
+                message = "请允许麦克风访问。"
+                return
+            }
+            let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            guard AXIsProcessTrustedWithOptions(opts) else {
+                message = "请在系统设置中开启辅助功能，然后重新检查。"
+                return
+            }
+            message = ""
+            if setup == 2 { setup = 3 }
+        }
+    }
+    func enable() {
+        guard speech == nil, !service.token.isEmpty else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, AXIsProcessTrusted() else {
+            access()
+            message = "请完成授权后再次启用。"
+            return
+        }
+        do {
+            try hotkeys.register(keys, pasteKey)
+            device.shortcut = keys
+            device.paste = pasteKey
+            active = true
+            message = "已启用 " + keys.label
+            refreshTray()
+            if setup == 3 { setup = 4 }
+        } catch {
+            active = false
+            message = error.localizedDescription
+            refreshTray()
+        }
+    }
+    func pause() {
+        hotkeys.clear()
+        active = false
+        refreshTray()
+    }
+    func test() {
+        if testing {
+            endTest()
+            return
+        }
+        guard speech == nil else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            access()
+            return
+        }
+        do {
+            generation += 1
+            let id = generation
+            try mic.start(device.mic) { [weak self] _, peak in
+                DispatchQueue.main.async {
+                    if let self, self.testing && self.generation == id { self.level = peak }
+                }
+            }
+            testing = true
+            message = "检测仅在本机进行，不保存录音。"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                if self?.generation == id { self?.endTest() }
+            }
+        } catch { message = error.localizedDescription }
+    }
+    func endTest() {
+        if testing {
+            mic.stop()
+            generation += 1
+            testing = false
+            level = 0
+        }
+    }
+}

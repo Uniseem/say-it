@@ -1,4 +1,4 @@
-.PHONY: server web models mac test speechcheck
+.PHONY: server web models mac check-mac test speechcheck
 APP = build/Say It.app/Contents
 
 server: web
@@ -8,16 +8,22 @@ web:
 	cd web && npm ci && npm run build && npx astryx doctor --built dist
 
 models:
-	go run ./scripts/models
+	python3 scripts/models/build.py
 
 mac: models
-	mkdir -p "$(APP)/MacOS" "$(APP)/Resources/models"
+	mkdir -p "$(APP)/MacOS" "$(APP)/Frameworks" "$(APP)/Resources/models"
 	cp scripts/Info.plist "$(APP)/"
-	cp .runtime/models/*.tzf .runtime/models/*.onnx .runtime/models/*.txt .runtime/models/*.dylib "$(APP)/Resources/models/"
-	go build -tags mygo_noinspector -trimpath -o "$(APP)/MacOS/sayit" ./cmd/sayit
-	codesign --force --sign - "$(APP)/Resources/models/libtinyasr.dylib"
+	cp .runtime/models/*.tzf .runtime/models/*.onnx .runtime/models/*.txt "$(APP)/Resources/models/"
+	cp .runtime/models/libtinyasr.dylib "$(APP)/Frameworks/"
+	install_name_tool -id @rpath/libtinyasr.dylib "$(APP)/Frameworks/libtinyasr.dylib"
+	codesign --force --sign - "$(APP)/Frameworks/libtinyasr.dylib"
+	swiftc -O -parse-as-library -target "$$(uname -m)-apple-macosx13.0" -import-objc-header native/macos/TinyASR.h native/macos/*.swift -L "$(APP)/Frameworks" -ltinyasr -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o "$(APP)/MacOS/sayit"
 	codesign --force --sign - "build/Say It.app"
 	codesign --verify --strict "build/Say It.app"
+
+check-mac: mac
+	go test -c -o build/native-replay.test ./cmd/speechcheck
+	SAYIT_TEST_DESKTOP="$(CURDIR)/$(APP)/MacOS/sayit" build/native-replay.test -test.run TestNativeReplay -test.v
 
 speechcheck: server mac
 	swiftc -O scripts/qa/voice.swift -o build/say-it-voice

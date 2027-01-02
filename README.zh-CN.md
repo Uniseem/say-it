@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-Say It 是面向 macOS 和 Windows 的开源、自托管语音输入项目。同一快捷键既能在光标处听写，也能用语音修改选中文字。Go 桌面端使用 MyGo，在本地运行 TinyASR 预览。Go 服务端内置 React 和 Astryx 管理后台，连接两个模型。千问 Qwen-Audio-4 负责转录，另一个语言模型负责整理文字或按口述指令修改选区。
+Say It 是面向 macOS 和 Windows 的开源、自托管语音输入项目。同一快捷键既能在光标处听写，也能用语音修改选中文字。macOS 客户端使用 SwiftUI 和 AppKit，Windows 客户端使用 C#、WinUI 3 和 Win32。两端均在本地运行 TinyASR 预览。Go 服务端内置 React 和 Astryx 管理后台，连接两个模型。千问 Qwen-Audio-4 负责转录，另一个语言模型负责整理文字或按口述指令修改选区。
 
 ## 运行开发版
 
@@ -19,10 +19,10 @@ make server
 
 ## 桌面端
 
-安装 Rust、Cargo 和平台原生构建工具。构建脚本会下载[固定版本的 TinyASR 源码和模型](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31)，核对 Git 对象 ID 并编译动态库。随附的本地模型覆盖简体中文、繁体中文、英语、俄语和乌克兰语。
+构建桌面端需要 Python 3、Rust、Cargo 和平台原生工具。两端均无需安装 Go。构建脚本会下载[固定版本的 TinyASR 源码和模型](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31)，核对 Git 对象 ID 并编译动态库。随附的本地模型覆盖简体中文、繁体中文、英语、俄语和乌克兰语。
 
-- **macOS** 在安装了 Xcode 命令行工具的 Mac 上执行 `make mac`，打开 `build/Say It.app`。开发版使用本机临时签名。
-- **Windows** 安装 Rust MSVC 工具链和 C++ 构建工具，在 PowerShell 中运行 `./scripts/build-windows.ps1`。保留 `build/sayit.exe` 旁的 `build/models` 目录。仅交叉编译 Go 可执行文件不包含本地预览动态库。
+- **macOS** 在本机安装 macOS 26 SDK 和 Xcode 命令行工具，执行 `make mac`。应用支持 macOS 13 及以上版本。打开 `build/Say It.app`。开发版使用本机临时签名。
+- **Windows** 在 Gitea Actions 中选择 `main` 分支，手动运行 **Windows desktop**。`nl-windows` 执行器使用 .NET 8、Windows App SDK、Rust MSVC 和 Visual Studio C++ 工具生成 x64 应用。完整解压 `Say-It-Windows-x64.zip` 后运行 `sayit.exe`，保留同目录的动态库和 `models` 文件夹。
 
 登录后选择麦克风和快捷键，授权并启用录音。默认按住 Option/Alt + Shift + 空格说话，关闭按住模式后按一次开始、再按一次结束。Esc 取消。先选中文字再说话即可修改选区。悬浮窗流式更新，成稿后一次粘贴。目标变化或无法确认时可以手动复制。只有普通听写在云端延迟或失败时提供手动插入本地结果的按钮。
 
@@ -33,6 +33,8 @@ make server
 在服务端安装支持临时会话和隔离动态工具的 Codex CLI。每十次确认应用的选区修改启动一次独立复核。配置的 LLM 还需支持 Responses API 工具调用。运行环境或模型不兼容时队列等待，手动词典仍可使用。普通听写和仅复制的结果不参与复核。
 
 新实例默认使用 [DeepSeek Flash](https://api-docs.deepseek.com/quick_start/pricing/)，文字整理和 Codex 复核均关闭思考。已保存的模型配置保持不变。
+
+在本机 Mac 上运行 `make check-mac`，通过回环 WebSocket 服务验证编译后的 Swift 应用。Windows 工作流在打包前运行 `sayit.exe --verify-offline`。
 
 执行 `make test` 编译并运行离线测试程序，同时构建管理后台。通过编译后的 macOS 客户端和服务端进行计费测试、复现语音场景以及验证词典复核队列，详见[语音测试说明](docs/zh/design/speech-checks.md)。
 
