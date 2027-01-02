@@ -42,7 +42,20 @@ internal sealed partial class Desktop
     private int key;
     private bool pressed,expanded,manual,allowLocal,canRetry,copy,confirmed;
     private string last="",shown="";
-    private int target;
+    private int target, practiceStart;
+    private TextBox? practiceTarget;
+    private string practiceBefore="";
+    private int CaptureTarget(StringBuilder text, bool read)
+    {
+        practiceTarget=null;
+        if(GetForegroundWindow()!=hwnd)return focusTarget(read?0:1,text,8100);
+        if(practice==null || FocusManager.GetFocusedElement(nav.XamlRoot)!=practice) return -1;
+        practiceTarget=practice;
+        practiceStart=practice.SelectionStart;
+        practiceBefore=practice.Text;
+        if(read)text.Append(practice.SelectedText);
+        return practice.SelectionLength==0?1:2;
+    }
     private PointInt32? position;
     private int flash;
     private static (uint flags,int key) ParseKey(string key)
@@ -95,7 +108,7 @@ internal sealed partial class Desktop
         if(!connected)return;
         if(cmd==2){Toggle();return;}
         if(cmd is 3 or 11){
-            if(session==null&&last!=""&&focusTarget(1,new StringBuilder(8100),8100)==1)Paste(last);
+            if(session==null&&last!=""&&GetForegroundWindow()!=hwnd&&focusTarget(1,new StringBuilder(8100),8100)==1)Paste(last);
             return;
         }
         if(cmd!=10||pressed||!active)return;
@@ -112,7 +125,7 @@ internal sealed partial class Desktop
     private void Start(){
         EndTest();
         var text=new StringBuilder(8100);
-        target=focusTarget(0,text,8100);
+        target=CaptureTarget(text,true);
         if(target<0||System.Globalization.StringInfo.ParseCombiningCharacters(text.ToString()).Length>2000){
             Status(target<0?"无法安全识别输入目标，未开始录音。":"选区超过 2,000 字。",true);return;
         }
@@ -151,7 +164,7 @@ internal sealed partial class Desktop
     private void Stop(){
         if(session is not {} s||s.Stopped)return;
         audio?.Read(s.Append,true);audio?.Dispose();audio=null;ended=DateTime.UtcNow;
-        if(!s.Editing)target=focusTarget(1,new StringBuilder(8100),8100);
+        if(!s.Editing)target=CaptureTarget(new StringBuilder(8100),false);
         if(config.EndSound)MessageBeep(0);
         s.Stop();stage.Text="正在识别";level.Value=0;Panel();
     }
@@ -175,8 +188,15 @@ internal sealed partial class Desktop
         if(local){s.Finish("cancel");confirmed=true;}
         s.Result=text;canRetry=allowLocal=false;Display(text,true);
         var value=new StringBuilder(s.Selected,8100);
-        if(target!=(s.Editing?2:1)||focusTarget(2,value,8100)!=target||!Paste(text)){Fallback(s);return;}
-        if(s.Editing){
+        if(practiceTarget is {} box){
+            if(GetForegroundWindow()!=hwnd || box!=practice || box.Text!=practiceBefore || box.SelectionStart!=practiceStart ||
+                box.SelectedText!=s.Selected || FocusManager.GetFocusedElement(nav.XamlRoot)!=box){Fallback(s);return;}
+            box.SelectedText=text;
+            box.Select(practiceStart+text.Length,0);
+            if(!s.Editing)last=text;
+        }
+        else if(target!=(s.Editing?2:1)||GetForegroundWindow()==hwnd||focusTarget(2,value,8100)!=target||!Paste(text)){Fallback(s);return;}
+        else if(s.Editing){
             await Task.Delay(180);
             if(s!=session)return;
             if(focusTarget(3,value,8100)!=1){Fallback(s);return;}
@@ -192,7 +212,7 @@ internal sealed partial class Desktop
         if(session==null)return;
         audio?.Dispose();audio=null;
         if(!confirmed)session.Finish("cancel");
-        session=null;flash++;position=overlay.AppWindow.Position;overlay.AppWindow.Hide();transcript.Inlines.Clear();selected.Text=shown="";
+        session=null;practiceBefore="";practiceTarget=null;flash++;position=overlay.AppWindow.Position;overlay.AppWindow.Hide();transcript.Inlines.Clear();selected.Text=shown="";
     }
     private async void Display(string value,bool animate){
         string old=shown;shown=value;int id=++flash;

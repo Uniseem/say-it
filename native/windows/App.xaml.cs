@@ -17,6 +17,21 @@ public partial class App : Application
     public App() => InitializeComponent();
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (Environment.GetCommandLineArgs().Contains("--verify-offline"))
+        {
+            try
+            {
+                desktop = new Desktop(verify: true);
+                desktop.CheckControls();
+                Environment.Exit(0);
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                Environment.Exit(1);
+            }
+            return;
+        }
         desktop = new Desktop();
         desktop.Activate();
     }
@@ -47,7 +62,7 @@ internal sealed class Device
 
 internal sealed partial class Desktop : Window
 {
-    private readonly Device config=Device.Load();
+    private readonly Device config;
     private readonly Service api=new();
     private readonly NavigationView nav=new(){PaneDisplayMode=NavigationViewPaneDisplayMode.Left,OpenPaneLength=222,IsSettingsVisible=false,IsBackButtonVisible=NavigationViewBackButtonVisible.Collapsed};
     private readonly StackPanel body=new(){Spacing=16,Padding=new Thickness(32),MaxWidth=730};
@@ -64,8 +79,9 @@ internal sealed partial class Desktop : Window
 
     private static readonly Dictionary<string,string> Languages=new(){{"简体中文（中英混排）","zh-Hans"},{"繁體中文","zh-Hant"},{"English","en"},{"Русский","ru"},{"Українська","uk"}};
 
-    internal Desktop()
+    internal Desktop(bool verify = false)
     {
+        config = verify ? new Device() : Device.Load();
         Title="Say It";
         SystemBackdrop=new MicaBackdrop();
         hwnd=WindowNative.GetWindowHandle(this);
@@ -80,10 +96,10 @@ internal sealed partial class Desktop : Window
         nav.BackRequested+=(_,_)=>Go(connected?"首页":"登录");
         AppWindow.Closing+=(_,e)=>{if(quitting)return;if(tray){e.Cancel=true;EndTest();AppWindow.Hide();}else Cleanup();};
         callback=cmd=>DispatcherQueue.TryEnqueue(()=>Command(cmd));
-        tray=initTray(hwnd,callback)!=0;
+        tray=!verify && initTray(hwnd,callback)!=0;
         poll.Tick+=(_,_)=>Tick();
         sync.Tick+=async (_,_)=>{
-            if(!connected||busy||session!=null||prefDraft!=Pref)return;
+            if(!connected||busy||session!=null||prefDraft!=Pref||page is "同步冲突" or "编辑风格"||nav.XamlRoot?.Content is null)return;
             await Guard(async ()=>{
                 var old=Rev;await api.Refresh();
                 if(Rev==old)return;
@@ -93,9 +109,31 @@ internal sealed partial class Desktop : Window
             });
         };
         debounce.Tick+=async (_,_)=>{debounce.Stop();await SavePreference();};
-        sync.Start();poll.Start();
+        if (!verify) { sync.Start();poll.Start(); }
         Go(config.Setup?"登录":"欢迎");
     }
+    // Exercise the shipped WinUI window, native libraries and models without user data or network access.
+    internal void CheckControls()
+    {
+        if (Service.Normalize("localhost：8790/") != "https://localhost:8790") throw new InvalidOperationException("Address normalization");
+        if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");
+        var system = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "SayItSystem.dll"));
+        foreach (var symbol in new[] { "focusTarget", "clipboardText", "initTray", "destroyTray" }) NativeLibrary.GetExport(system, symbol);
+        foreach (var language in new[] { "zh-Hans", "en" })
+        {
+            using var decoder = new Preview(language);
+            for (int i=0; i<10; i++) decoder.Feed(new byte[3200]);
+            decoder.Feed(null);
+        }
+        Go("登录");
+        connected = config.Setup = true;
+        foreach (string name in pages.Concat(new[] { "录音快捷键", "粘贴上次听写", "全局偏好", "自定义风格", "数据与权限" }))
+        {
+            Go(name);
+            if (body.Children.Count < 3) throw new InvalidOperationException("Missing view controls");
+        }
+    }
+
     private string Pref=>api.Settings["Preferences"]?.ToString()??"";
     private long Rev=>api.Settings["Rev"]?.GetValue<long>()??0;
     private JsonObject Copy()=>api.Settings.DeepClone().AsObject();
