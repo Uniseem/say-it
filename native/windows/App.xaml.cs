@@ -17,7 +17,7 @@ public partial class App : Application
     public App() => InitializeComponent();
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        if (Environment.GetCommandLineArgs().Contains("--verify-offline"))
+        if (Environment.GetCommandLineArgs().Contains("--verify-ui"))
         {
             try
             {
@@ -112,8 +112,8 @@ internal sealed partial class Desktop : Window
         if (!verify) { sync.Start();poll.Start(); }
         Go(config.Setup?"登录":"欢迎");
     }
-    // Exercise the shipped WinUI window, native libraries and models without user data or network access.
-    internal void CheckControls()
+    // The UI check needs a desktop session. It never registers global hooks.
+    internal static void CheckRuntime()
     {
         if (Service.Normalize("localhost：8790/") != "https://localhost:8790") throw new InvalidOperationException("Address normalization");
         if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");
@@ -125,6 +125,9 @@ internal sealed partial class Desktop : Window
             for (int i=0; i<10; i++) decoder.Feed(new byte[3200]);
             decoder.Feed(null);
         }
+    }
+    internal void CheckControls()
+    {
         Go("登录");
         connected = config.Setup = true;
         foreach (string name in pages.Concat(new[] { "录音快捷键", "粘贴上次听写", "全局偏好", "自定义风格", "数据与权限" }))

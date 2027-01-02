@@ -49,7 +49,7 @@ internal sealed partial class Desktop
     {
         practiceTarget=null;
         if(GetForegroundWindow()!=hwnd)return focusTarget(read?0:1,text,8100);
-        if(practice==null || Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(nav.XamlRoot)!=practice) return -1;
+        if(practice==null || !ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(nav.XamlRoot),practice)) return -1;
         practiceTarget=practice;
         practiceStart=practice.SelectionStart;
         practiceBefore=practice.Text;
@@ -190,7 +190,7 @@ internal sealed partial class Desktop
         var value=new StringBuilder(s.Selected,8100);
         if(practiceTarget is {} box){
             if(GetForegroundWindow()!=hwnd || box!=practice || box.Text!=practiceBefore || box.SelectionStart!=practiceStart ||
-                box.SelectedText!=s.Selected || Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(nav.XamlRoot)!=box){Fallback(s);return;}
+                box.SelectedText!=s.Selected || !ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(nav.XamlRoot),box)){Fallback(s);return;}
             box.SelectedText=text;
             box.Select(practiceStart+text.Length,0);
             if(!s.Editing)last=text;
