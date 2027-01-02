@@ -39,6 +39,9 @@ class Handler(BaseHTTPRequestHandler):
 with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, SAYIT_TEST_AGENT_BASE=f"http://127.0.0.1:{server.server_port}", SAYIT_TEST_AGENT_KEY="fixture")
-    subprocess.run(sys.argv[1:], env=env, timeout=60, check=True)
+    try:
+        subprocess.run(sys.argv[1:], env=env, timeout=60, check=True)
+    finally:
+        server.shutdown()
     assert Handler.accepted == 1
     print("PASS: bundled Codex, one restricted tool, ten edits and no other fields")

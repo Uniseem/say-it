@@ -34,7 +34,8 @@ internal static class LocalAgent
         {
             if (!new Uri(url).IsLoopback) throw new InvalidDataException();
             var cfg=new Models(ASRKey:"fixture",LLMKey:"fixture",Base:url);
-            var proposals=Review(batch,cfg,CancellationToken.None).GetAwaiter().GetResult();
+            // The module initializer cannot wait on a continuation that needs this module.
+            var proposals=Run(batch,cfg,CancellationToken.None);
             var result=Apply(proposals,new(),batch);
             if (result.Count!=1 || result[0]!["Word"]?.ToString()!="Gitea") throw new InvalidDataException("Isolated review failed");
         }
@@ -74,7 +75,10 @@ internal static class LocalAgent
         return Compact(result);
     }
 
-    public static async Task<Spelling[]> Review(LocalEdit[] batch,Models models,CancellationToken token)
+    public static Task<Spelling[]> Review(LocalEdit[] batch,Models models,CancellationToken token) =>
+        Task.Run(()=>Run(batch,models,token),token);
+
+    private static Spelling[] Run(LocalEdit[] batch,Models models,CancellationToken token)
     {
         if (batch.Length!=10) throw new InvalidDataException("Incomplete batch");
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -103,13 +107,15 @@ internal static class LocalAgent
             process.StartInfo=start;
             ct.ThrowIfCancellationRequested();
             process.Start();
+            bool checking=Environment.GetCommandLineArgs().Contains("--verify-offline");
+            if (checking) Console.Error.WriteLine("Started bundled Codex process");
             using var stop=ct.Register(()=>{try{process.Kill(true);}catch(InvalidOperationException){}});
             process.BeginErrorReadLine();
             var input=process.StandardInput;
             input.AutoFlush=true;
-            await input.WriteLineAsync(Providers.prompts["agentInit"]);
+            input.WriteLine(Providers.prompts["agentInit"]);
             int stage=1;
-            while (await process.StandardOutput.ReadLineAsync(ct) is string line)
+            while (process.StandardOutput.ReadLine() is string line)
             {
                 if (line.Length>2<<20) throw new InvalidDataException();
                 var msg=JsonNode.Parse(line)!;
@@ -123,8 +129,9 @@ internal static class LocalAgent
                 }
                 else if (stage==1 && msg["id"]?.ToString()=="1")
                 {
-                    await input.WriteLineAsync("{\"method\":\"initialized\"}");
-                    await input.WriteLineAsync(Providers.prompts["agentThread"]);
+                    input.WriteLine("{\"method\":\"initialized\"}");
+                    input.WriteLine(Providers.prompts["agentThread"]);
+                    if (checking) Console.Error.WriteLine("Codex initialized");
                     stage=2;
                 }
                 else if (stage==2 && msg["id"]?.ToString()=="2")
@@ -135,8 +142,9 @@ internal static class LocalAgent
                         throw new InvalidDataException("Agent isolation unavailable");
                     var text=JsonSerializer.Serialize(batch.Select(r=>new {selected_text=r.Selection,asr_text=r.Raw,llm_text=r.Text}),
                         new JsonSerializerOptions {Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
-                    await input.WriteLineAsync(JsonSerializer.Serialize(new {method="turn/start",id=3,
+                    input.WriteLine(JsonSerializer.Serialize(new {method="turn/start",id=3,
                         @params=new {threadId=id,effort="none",input=new[]{new {type="text",text}}}}));
+                    if (checking) Console.Error.WriteLine("Isolated review started");
                     stage=3;
                 }
             }
