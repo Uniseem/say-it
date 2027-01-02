@@ -20,14 +20,19 @@ if ($LASTEXITCODE) { throw 'ISCC failed' }
 
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Uniseem.SayIt_is1'
 if (Test-Path $registry) { throw 'Use a clean runner profile for this installation check' }
-$group = 'SayIt-Test-' + [guid]::NewGuid().ToString('N')
-$dest = Join-Path $tools $group
-$link = Join-Path ([Environment]::GetFolderPath('Programs')) "$group\Say It.lnk"
+$dest = Join-Path $tools ('SayIt-Test-' + [guid]::NewGuid().ToString('N'))
+$shell = New-Object -ComObject WScript.Shell
+$programs = $shell.SpecialFolders.Item('Programs')
+$link = Join-Path $programs 'Say It.lnk'
+if (Test-Path $link) { throw 'Use a clean Start menu for this installation check' }
+$log = Join-Path $tools 'install.log'
 $setup = Join-Path $PWD 'Say-It-Windows-x64-Setup.exe'
 try {
-    Invoke-CheckedInstaller $setup ($quiet + @("/DIR=""$dest""", "/GROUP=$group"))
-    if (!(Test-Path $link)) { throw 'Missing Start menu shortcut' }
-    $shell = New-Object -ComObject WScript.Shell
+    Invoke-CheckedInstaller $setup ($quiet + @("/DIR=""$dest""", "/LOG=""$log"""))
+    if (!(Test-Path $link)) {
+        Select-String -Path $log -Pattern 'Creating shortcut|\.lnk|Failed to create' | ForEach-Object { Write-Host $_.Line }
+        throw 'Missing Start menu shortcut'
+    }
     $shortcut = $shell.CreateShortcut($link)
     if ($shortcut.TargetPath -ne "$dest\sayit.exe") { throw 'Wrong Start menu target' }
     if ((Get-FileHash "$dest\sayit.exe").Hash -ne (Get-FileHash '.\build\windows\sayit.exe').Hash) { throw 'Installed binary mismatch' }

@@ -6,7 +6,6 @@ AppVersion={#Version}
 AppPublisher=Uniseem
 AppPublisherURL=https://github.com/Uniseem/say-it
 DefaultDirName={localappdata}\Programs\Say It
-DefaultGroupName=Say It
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -23,6 +22,6 @@ RestartApplications=no
 [Files]
 Source: "..\build\windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{group}\Say It"; Filename: "{app}\sayit.exe"; WorkingDir: "{app}"; AppUserModelID: "Uniseem.SayIt"
+Name: "{userprograms}\Say It"; Filename: "{app}\sayit.exe"; WorkingDir: "{app}"; AppUserModelID: "Uniseem.SayIt"
 [Run]
 Filename: "{app}\sayit.exe"; Description: "Launch Say It"; Flags: nowait postinstall skipifsilent
