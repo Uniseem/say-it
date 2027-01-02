@@ -74,6 +74,8 @@ struct Device: Codable {
     let hotkeys = Hotkeys(), mic = Microphone()
     var service = Service(address: "")
     var speech: Speech?, target = Target()
+    var readTarget: (Bool) -> Target = Target.current(read:)
+    var postPaste: (String) -> Bool = Clipboard.paste
     var started = Date(), stopped: Date?, noticeUntil = Date.distantPast
     var revision = 0
     var submitted = false, result = "", editBase = "", generation = 0

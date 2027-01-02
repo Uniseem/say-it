@@ -1,4 +1,4 @@
-.PHONY: server web models mac check-mac test speechcheck
+.PHONY: server web models icons mac check-mac test speechcheck
 APP = build/Say It.app/Contents
 
 server: web
@@ -10,10 +10,14 @@ web:
 models:
 	python3 scripts/models/build.py
 
-mac: models
+icons:
+	swift scripts/icons.swift
+	iconutil -c icns build/SayIt.iconset -o build/SayIt.icns
+
+mac: models icons
 	python3 scripts/editor.py
 	mkdir -p "$(APP)/MacOS" "$(APP)/Frameworks" "$(APP)/Resources/models"
-	cp build/editor.json "$(APP)/Resources/"
+	cp build/editor.json build/SayIt.icns "$(APP)/Resources/"
 	cp scripts/Info.plist "$(APP)/"
 	cp .runtime/models/*.tzf .runtime/models/*.onnx .runtime/models/*.txt "$(APP)/Resources/models/"
 	cp .runtime/models/libtinyasr.dylib "$(APP)/Frameworks/"
@@ -24,6 +28,8 @@ mac: models
 	codesign --verify --strict "build/Say It.app"
 
 check-mac: mac
+	swiftc -parse-as-library -target "$$(uname -m)-apple-macosx13.0" -import-objc-header native/macos/TinyASR.h $(filter-out native/macos/Replay.swift,$(wildcard native/macos/*.swift)) scripts/qa/insertion.swift -L "$(APP)/Frameworks" -ltinyasr -Xlinker -rpath -Xlinker "@executable_path/Say It.app/Contents/Frameworks" -o build/check-insertion
+	build/check-insertion
 	go test -c -o build/native-replay.test ./cmd/speechcheck
 	SAYIT_TEST_DESKTOP="$(CURDIR)/$(APP)/MacOS/sayit" build/native-replay.test -test.run TestNativeReplay -test.v
 

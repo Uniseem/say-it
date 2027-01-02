@@ -72,6 +72,8 @@ The desktop chooses the LLM instructions by mode. Every request in both modes in
 
 If a control reports a selection but cannot expose its text, explain the limitation and leave the selection untouched. Never fetch the entire field or simulate Copy to discover a selection. If the selection state is uncertain, do not overwrite text automatically.
 
+On macOS and Windows, a selection containing the object replacement character (`U+FFFC`) can represent an embedded object. Use dictation and omit the selection from the request. If a range remains selected at stop, preserve it and offer **Copy**.
+
 ### Voice editing
 
 Limit selected input to **2,000 characters**. Count user-perceived characters (Unicode grapheme clusters), including whitespace. Enforce the limit on client and server. If exceeded, discard the tentative audio buffer, keep the selection untouched and ask the user to select a shorter passage. Never truncate or upload the oversized selection. The limit applies to the selected source, not to dictation length or translation output.
@@ -125,6 +127,8 @@ In dictation mode, recording can start without a text field. When the user relea
 If a selection appears after dictation starts, keep dictation mode and offer **Copy** instead of overwriting it. Keep the final text visible and indicate whether there was no input field, focus changed or insertion could not be confirmed. Only **Copy** deliberately leaves the result on the clipboard. **Close** or Escape dismisses the result and keeps completed text history. An optional **Paste last dictation** shortcut inserts only on explicit activation into the field focused at that time.
 
 ### Paste and undo
+
+After a paste to an external application, check that the same field still has focus and the selection has collapsed at the expected position. macOS uses UTF-16 offsets. Windows compares UI Automation range endpoints in character units. If focus changes or the caret cannot be confirmed within 500 ms, keep the result visible for copying. Check the range only. Do not read the surrounding text.
 
 Perform one ordinary paste for either insertion or replacement. Keep undo and redo with the target application and operating system. Say It has no undo stack or undo shortcut. Preserve line breaks and indentation. If paste requires a temporary clipboard change, keep restoration data local and transient, restore only if the clipboard still holds Say It’s temporary value, and never include prior contents in model context or history. Offer Copy if safe paste is unavailable.
 

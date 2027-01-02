@@ -219,8 +219,8 @@ struct RootView: View {
         VStack(alignment: .leading, spacing: 20) {
             if m.setup == 0 {
                 VStack(spacing: 24) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 86, height: 86)
                     Text("Say It").font(.largeTitle.bold())
-                    Waveform(level: -1)
                     Text("说出来，写下来。").font(.largeTitle.bold())
                     Text("在输入框里说话，松开快捷键即可输入。\n选中一段文字，再说出你想怎么改。").multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)

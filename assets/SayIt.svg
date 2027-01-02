@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Say It</title>
+  <defs>
+    <linearGradient id="blue" x1="24%" y1="0%" x2="76%" y2="100%">
+      <stop stop-color="#317DFB"/>
+      <stop offset="1" stop-color="#3041DD"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#blue)" d="M368 48H656C776 48 836 56 888 98C954 151 976 214 976 368V656C976 810 954 873 888 926C836 968 776 976 656 976H368C248 976 188 968 136 926C70 873 48 810 48 656V368C48 214 70 151 136 98C188 56 248 48 368 48Z"/>
+  <path fill="#FFF" fill-rule="evenodd" d="
+    M352 342A160 160 0 0 1 672 342V437A160 160 0 0 1 352 437Z
+    M408 364A24 24 0 0 1 456 364V418A24 24 0 0 1 408 418Z
+    M488 310A24 24 0 0 1 536 310V472A24 24 0 0 1 488 472Z
+    M568 353A24 24 0 0 1 616 353V429A24 24 0 0 1 568 429Z"/>
+  <path fill="none" stroke="#FFF" stroke-linecap="round" stroke-width="64" d="
+    M260 446C260 584 370 692 512 692S764 584 764 446
+    M512 692V812M401 812H623"/>
+</svg>

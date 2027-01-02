@@ -17,7 +17,7 @@ internal sealed partial class Desktop
     private readonly TrayCommand callback;
     [DllImport("SayItSystem")] static extern int initTray(nint hwnd,TrayCommand command);
     [DllImport("SayItSystem")] static extern void destroyTray();
-    [DllImport("SayItSystem",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int focusTarget(int mode,[In,Out] StringBuilder text,int cap);
+    [DllImport("SayItSystem",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int focusTarget(int mode,[In,Out] StringBuilder text,int cap,int expectedChars=0);
     [DllImport("SayItSystem",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int clipboardText(int mode,string text);
     [DllImport("user32")]static extern short GetAsyncKeyState(int key);
     [DllImport("user32")]static extern bool RegisterHotKey(nint hwnd,int id,uint flags,int key);
@@ -122,6 +122,8 @@ internal sealed partial class Desktop
         catch(Exception e){Status(e.Message,true);}
     }
     private void EndTest(){test?.Dispose();test=null;if(meter!=null)meter.Value=0;}
+    private static string EditSelection(string text) => text.Contains('\uFFFC') ? "" : text;
+    private static int PasteLength(string text) => System.Globalization.StringInfo.ParseCombiningCharacters(text).Length;
     private void Start(){
         EndTest();
         var text=new StringBuilder(8100);
@@ -133,9 +135,9 @@ internal sealed partial class Desktop
         catch(Exception e){Status(e.Message,true);return;}
         started=DateTime.UtcNow;ended=DateTime.MaxValue;
         expanded=manual=allowLocal=canRetry=copy=confirmed=false;
-        shown="";stage.Text=target==2?"正在修改选区":"正在听写";
+        var current=session=new Session(api,EditSelection(text.ToString()),api.StyleId(config.Style),config.Format);
+        shown="";stage.Text=current.Editing?"正在修改选区":"正在听写";
         Display("请说话…",false);
-        var current=session=new Session(api,text.ToString(),api.StyleId(config.Style),config.Format);
         current.Update+=(kind,value,source)=>{if(current==session)Event(current,kind,value);};
         if(config.StartSound)MessageBeep(0);
         Panel();current.Begin();
@@ -187,26 +189,35 @@ internal sealed partial class Desktop
         if(session!=s||s.Result!=""||string.IsNullOrWhiteSpace(text))return;
         if(local){s.Finish("cancel");confirmed=true;}
         s.Result=text;canRetry=allowLocal=false;Display(text,true);
+        if(!s.Editing)last=text;
         var value=new StringBuilder(s.Selected,8100);
         if(practiceTarget is {} box){
             if(GetForegroundWindow()!=hwnd || box!=practice || box.Text!=practiceBefore || box.SelectionStart!=practiceStart ||
                 box.SelectedText!=s.Selected || !ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(nav.XamlRoot),box)){Fallback(s);return;}
             box.SelectedText=text;
             box.Select(practiceStart+text.Length,0);
-            if(!s.Editing)last=text;
+            if(!box.Text.Equals(practiceBefore.Remove(practiceStart,s.Selected.Length).Insert(practiceStart,text))){Fallback(s,true);return;}
         }
         else if(target!=(s.Editing?2:1)||GetForegroundWindow()==hwnd||focusTarget(2,value,8100)!=target||!Paste(text)){Fallback(s);return;}
-        else if(s.Editing){
-            await Task.Delay(180);
-            if(s!=session)return;
-            if(focusTarget(3,value,8100)!=1){Fallback(s);return;}
-        }else last=text;
+        else {
+            stage.Text=s.Editing?"正在确认替换":"正在确认插入";
+            int distance=PasteLength(text);
+            bool received=false;
+            foreach(int delay in new[]{60,90,150,200}){
+                await Task.Delay(delay);
+                if(s!=session)return;
+                int state=focusTarget(3,value,8100,distance);
+                if(state==1){received=true;break;}
+                if(state!=2)break;
+            }
+            if(!received){Fallback(s,true);return;}
+        }
         if(!confirmed)s.Finish("applied");
         confirmed=true;stage.Text="已插入";Panel();await Task.Delay(650);if(s==session)Cancel();
     }
-    private void Fallback(Session s){
+    private void Fallback(Session s,bool uncertain=false){
         if(!confirmed)s.Finish("copy");
-        confirmed=copy=true;stage.Text="请复制到目标位置";Panel();
+        confirmed=copy=true;stage.Text=uncertain?"未能确认插入，请核对后复制":"请复制到目标位置";Panel();
     }
     private void Cancel(){
         if(session==null)return;

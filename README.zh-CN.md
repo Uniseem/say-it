@@ -23,6 +23,8 @@ make server
 
 构建桌面端需要 Python 3、Rust、Cargo 和平台原生工具。两端均无需安装 Go。构建脚本会下载[固定版本的 TinyASR 源码和模型](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31)，核对 Git 对象 ID 并编译动态库。随附的本地模型覆盖简体中文、繁体中文、英语、俄语和乌克兰语。
 
+[应用图标](assets/SayIt.svg)和[小尺寸图标](assets/SayIt-small.svg)的源文件为 SVG。在 macOS 上运行 `make icons` 可重新生成两端和管理后台使用的 ICNS、多尺寸 ICO 和 PNG。
+
 - **macOS** 在本机安装 macOS 26 SDK 和 Xcode 命令行工具，执行 `make mac`。应用支持 macOS 13 及以上版本。打开 `build/Say It.app`。开发版使用本机临时签名。
 - **Windows** 在 Gitea Actions 中选择 `main` 分支，手动运行 **Windows desktop**。`nl-windows` 执行器使用 .NET 8、Windows App SDK、Rust MSVC 和 Visual Studio C++ 工具生成 x64 应用。完整解压 `Say-It-Windows-x64.zip` 后运行 `sayit.exe`，保留同目录的动态库和 `models` 文件夹。
 

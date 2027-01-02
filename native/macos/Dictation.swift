@@ -3,6 +3,13 @@ import Carbon.HIToolbox
 import SwiftUI
 
 extension Model {
+    func recordingStart(for dest: Target) -> Start {
+        let passage = dest.editSelection
+        return Start(
+            Mode: passage.isEmpty ? "dictate" : "edit", Selection: passage,
+            Style: settings.key(device.style), Format: device.format)
+    }
+
     func keyEvent(_ id: UInt32, _ pressed: Bool) {
         guard active && !recordingKey else { return }
         if id == 2 {
@@ -18,15 +25,13 @@ extension Model {
             return
         }
         endTest()
-        let dest = Target.current(read: true)
+        let dest = readTarget(true)
         guard !dest.blocked, dest.text.count <= 2000 else {
             message = dest.blocked ? "受保护或无法确认的输入框不能录音。" : "选区超过 2,000 字，请缩短后重试。"
             NSSound.beep()
             return
         }
-        let info = Start(
-            Mode: dest.length > 0 ? "edit" : "dictate", Selection: dest.text,
-            Style: settings.key(device.style), Format: device.format)
+        let info = recordingStart(for: dest)
         let s = Speech(service, info, settings, models)
         do {
             try mic.start(device.mic) { [weak self, weak s] bytes, peak in
@@ -42,7 +47,7 @@ extension Model {
         }
         speech = s
         target = dest
-        selection = dest.text
+        selection = info.Selection
         stage = selection.isEmpty ? "正在听写" : "正在修改选区"
         running = true
         expanded = false
@@ -68,8 +73,8 @@ extension Model {
     }
 
     func pasteLast() {
-        let dest = Target.current(read: false)
-        guard speech == nil, !last.isEmpty, dest.editable, dest.length == 0, Clipboard.paste(last) else {
+        let dest = readTarget(false)
+        guard speech == nil, !last.isEmpty, dest.editable, dest.length == 0, postPaste(last) else {
             NSSound.beep()
             return
         }
@@ -113,7 +118,7 @@ extension Model {
         level = 0
         stage = "正在识别"
         if selection.isEmpty {
-            target = Target.current(read: false)
+            target = readTarget(false)
             if target.blocked {
                 cancel()
                 message = "输入目标受保护，已取消。"
@@ -157,7 +162,7 @@ extension Model {
             canRetry = e.Kind == "retry"
             canLocal = selection.isEmpty && !s.local.isEmpty
             panel(true)
-        case "result": insert(e.Text, local: false)
+        case "result": insert(e.Text)
         default: break
         }
     }
@@ -165,34 +170,43 @@ extension Model {
         guard let s = speech, canLocal, selection.isEmpty, !s.local.isEmpty, result.isEmpty else { return }
         s.cancel()
         submitted = true
-        insert(s.local, local: true)
+        insert(s.local)
     }
-    func insert(_ text: String, local: Bool) {
+    func insert(_ text: String) {
         guard let s = speech, result.isEmpty, !text.isEmpty else { return }
         result = text
         canRetry = false
         canLocal = false
         updateText(text, from: selection.isEmpty ? s.transcript : selection, hold: 0.65)
-        let now = Target.current(read: !selection.isEmpty)
-        guard now.editable, now == target, !selection.isEmpty || now.length == 0, Clipboard.paste(text) else {
-            fallback(s)
-            return
-        }
         if selection.isEmpty {
             last = text
             refreshTray()
-            pasted(s)
+        }
+        let now = readTarget(!selection.isEmpty)
+        guard now.editable, now == target, !selection.isEmpty || now.length == 0 else {
+            fallback(s)
             return
         }
-        stage = "正在确认替换"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-            guard let self, self.speech === s else { return }
-            let after = Target.current(read: false)
-            if after.editable && after.identity == now.identity && after.pid == now.pid && after.length == 0 {
-                self.pasted(s)
-            } else {
-                self.fallback(s)
+        guard postPaste(text) else {
+            fallback(s)
+            return
+        }
+        stage = selection.isEmpty ? "正在确认插入" : "正在确认替换"
+        // Posting Command-V only queues an event. AX offsets use UTF-16 code units.
+        let expected = now.start + text.utf16.count
+        Task { [weak self] in
+            for delay in [60, 90, 150, 200] {
+                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                guard let self, self.speech === s else { return }
+                let after = self.readTarget(false)
+                guard now.sameField(as: after) else { break }
+                if after.length == 0 && after.start == expected {
+                    self.pasted(s)
+                    return
+                }
             }
+            guard let self, self.speech === s else { return }
+            self.fallback(s, uncertain: true)
         }
     }
     func acknowledge(_ s: Speech, _ outcome: String) {
@@ -207,10 +221,10 @@ extension Model {
             if self?.speech === s { self?.cancel() }
         }
     }
-    func fallback(_ s: Speech) {
+    func fallback(_ s: Speech, uncertain: Bool = false) {
         acknowledge(s, "copy")
         canCopy = true
-        stage = "请复制到目标位置"
+        stage = uncertain ? "未能确认插入，请核对后复制" : "请复制到目标位置"
         panel(true)
     }
     func cancel() {

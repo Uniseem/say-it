@@ -372,10 +372,6 @@ nav {
   padding: 8px;
   gap: 8px;
 }
-.brand img {
-  border-radius: 50%;
-  object-fit: cover;
-}
 .quick,
 .nav-group {
   display: grid;

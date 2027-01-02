@@ -194,7 +194,7 @@ export default function App() {
   const navigation = (
     <>
       <div className="brand">
-        <img src="./snow/AvatarByewind.png" alt="" width="24" height="24" />
+        <img src="./say-it.png" alt="" width="24" height="24" />
         Say It
       </div>
       <div className="quick">

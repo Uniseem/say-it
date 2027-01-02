@@ -212,6 +212,16 @@ struct Target: Equatable {
         return result
     }
     var editable: Bool { pid > 0 && !blocked }
+
+    // An AX range may represent an attachment. Keep its range to prevent overwriting it.
+    var editSelection: String {
+        guard length > 0, !text.unicodeScalars.contains("\u{fffc}") else { return "" }
+        return text
+    }
+
+    func sameField(as other: Target) -> Bool {
+        editable && other.editable && pid == other.pid && identity == other.identity
+    }
 }
 
 @MainActor enum Clipboard {

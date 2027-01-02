@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, validPassword, errorMessage } from "./api";
-import { Loading, ErrorText, Field, Button, Icon } from "./ui";
+import { Loading, ErrorText, Field, Button } from "./ui";
 
 export default function Login() {
   const [setup, setSetup] = useState<boolean>();
@@ -37,7 +37,7 @@ export default function Login() {
     <main className="auth">
       <section className="block">
         <div className="inline">
-          <Icon name="WeightRegular" size={24} />
+          <img src="./say-it.png" alt="" width="24" height="24" />
           <strong>Say It</strong>
         </div>
         {setup === undefined ? (

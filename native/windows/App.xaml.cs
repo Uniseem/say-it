@@ -85,6 +85,7 @@ internal sealed partial class Desktop : Window
         Title="Say It";
         SystemBackdrop=new MicaBackdrop();
         hwnd=WindowNative.GetWindowHandle(this);
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory,"SayIt.ico"));
         scroll.Content=body;
         nav.Content=scroll;
         Content=nav;
@@ -116,6 +117,11 @@ internal sealed partial class Desktop : Window
     internal static void CheckRuntime()
     {
         Providers.Check();
+        if (EditSelection("\uFFFC")!="" || EditSelection("A\uFFFC")!="" || EditSelection("字")!="字")
+            throw new InvalidOperationException("Invalid selection routing");
+        if (PasteLength("好🦉\r\n")!=3) throw new InvalidOperationException("Invalid caret distance");
+        using var icon = new BinaryReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory,"SayIt.ico")));
+        if (icon.ReadUInt32()!=0x10000 || icon.ReadUInt16()<10) throw new InvalidDataException("Missing icon sizes");
         if (Service.Normalize("localhost：8790/") != "https://localhost:8790") throw new InvalidOperationException("Address normalization");
         if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");
         var system = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "SayItSystem.dll"));
@@ -214,7 +220,9 @@ internal sealed partial class Desktop : Window
         Add(Label(target=="欢迎"?"Say It":target,27));Add(notice);
         switch(target){
             case "欢迎":
-                Add(new FontIcon{Glyph="\uE720",FontSize=52,Margin=new Thickness(0,42,0,12)});
+                Add(new Microsoft.UI.Xaml.Controls.Image{
+                    Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory,"SayIt.png"))),
+                    Width=76,Height=76,Margin=new Thickness(0,28,0,6)});
                 Add(Label("说出来，写下来。",24));Add(Label("在输入框内说话，松开快捷键即可输入。选中文字后说出修改要求。"));
                 Actions(Btn("数据与权限",()=>Go("数据与权限")),Btn("开始设置",()=>Go("登录"),true));break;
             case "登录":

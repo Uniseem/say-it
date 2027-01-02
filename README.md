@@ -23,6 +23,8 @@ The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for H
 
 Desktop builds use Python 3, Rust with Cargo and the native platform tools. Neither desktop client requires Go. The build fetches the [pinned TinyASR source and model packs](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31), checks Git blob IDs and builds the native library. The included packs cover Simplified and Traditional Chinese, English, Russian and Ukrainian.
 
+The [app icon](assets/SayIt.svg) and [small icon](assets/SayIt-small.svg) are SVG sources. Run `make icons` on macOS to regenerate the ICNS, multi-size ICO and PNGs for the desktop apps and console.
+
 - **macOS** — Run `make mac` locally with the macOS 26 SDK and Xcode Command Line Tools. The app targets macOS 13 or later. Open `build/Say It.app`. This is an ad hoc signed development build.
 - **Windows** — Dispatch **Windows desktop** on `main` in Gitea Actions. The `nl-windows` runner builds the x64 app with .NET 8, the Windows App SDK, Rust MSVC and Visual Studio C++ tools. Extract the entire `Say-It-Windows-x64.zip` archive and launch `sayit.exe`. Keep the DLLs and the `models` folder alongside it.
 

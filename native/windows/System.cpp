@@ -17,6 +17,8 @@ using Microsoft::WRL::ComPtr;
 #define API extern "C" __declspec(dllexport)
 static ComPtr<IUIAutomationElement> original;
 static ComPtr<IUIAutomationTextRange> selected;
+static ComPtr<IUIAutomationTextRange> pasteAnchor;
+static bool atBeginning;
 static ComPtr<IUIAutomation> automation;
 static std::wstring before;
 static DWORD sequence = 0;
@@ -36,8 +38,36 @@ static bool readRange(IUIAutomationElement* el, ComPtr<IUIAutomationTextRange>& 
         count==1 && SUCCEEDED(ranges->GetElement(0,&range)) && range;
 }
 
-// Only read a range on explicit activation. A secure or unknown target fails closed.
-API int focusTarget(int mode,wchar_t* text,int capacity) {
+// Anchor one character before the paste. A range at the caret can move with inserted text.
+static void markPaste(IUIAutomationTextRange* range) {
+    pasteAnchor.Reset();
+    ComPtr<IUIAutomationTextRange> anchor;
+    int moved=0;
+    if(FAILED(range->Clone(&anchor))||!anchor||
+       FAILED(anchor->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-1,&moved)))return;
+    atBeginning=moved==0;
+    pasteAnchor=anchor;
+}
+
+// Compare endpoints only. Never read the field to check whether it accepted the paste.
+static int verifyPaste(IUIAutomationElement* el,IUIAutomationTextRange* caret,int expectedChars) {
+    if(!pasteAnchor||expectedChars<=0)return 0;
+    ComPtr<IUIAutomationTextRange> anchor;
+    if(atBeginning){
+        ComPtr<IUIAutomationTextPattern> pattern;
+        if(FAILED(el->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&pattern)))||!pattern||
+           FAILED(pattern->get_DocumentRange(&anchor))||!anchor)return 0;
+    }else{
+        if(FAILED(pasteAnchor->Clone(&anchor))||!anchor)return 0;
+        expectedChars++;
+    }
+    int moved=0,comparison=0;
+    if(FAILED(anchor->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,expectedChars,&moved))||
+       FAILED(anchor->CompareEndpoints(TextPatternRangeEndpoint_Start,caret,TextPatternRangeEndpoint_Start,&comparison)))return 0;
+    return moved==expectedChars && comparison==0 ? 1:2;
+}
+
+API int focusTarget(int mode,wchar_t* text,int capacity,int expectedChars) {
     if(!automation && FAILED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&automation))))return -1;
     ComPtr<IUIAutomationElement> el;
     BOOL password=TRUE;
@@ -47,7 +77,7 @@ API int focusTarget(int mode,wchar_t* text,int capacity) {
     int ends=0;
     if(FAILED(range->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End,&ends)))return -1;
     if(mode==0||mode==1){
-        original=el;selected=range;
+        original=el;selected=range;pasteAnchor.Reset();
         if(mode==0&&ends!=0){
             BSTR content=nullptr;
             if(FAILED(range->GetText(capacity-1,&content))||!content)return -1;
@@ -60,6 +90,7 @@ API int focusTarget(int mode,wchar_t* text,int capacity) {
     }else {
         BOOL same=FALSE;
         if(!original||!selected||FAILED(automation->CompareElements(el.Get(),original.Get(),&same))||!same)return 0;
+        if(mode==3)return ends==0 ? verifyPaste(el.Get(),range.Get(),expectedChars):2;
         if(mode==2){
             if(FAILED(range->Compare(selected.Get(),&same))||!same)return 0;
             if(ends!=0){
@@ -69,6 +100,7 @@ API int focusTarget(int mode,wchar_t* text,int capacity) {
                 SysFreeString(content);
                 if(!equal)return 0;
             }
+            markPaste(range.Get());
         }
     }
     return ends==0?1:2;
@@ -137,12 +169,17 @@ API int initTray(HWND hwnd,Command callback){
     if(!SetWindowSubclass(hwnd,WindowProc,1,0))return 0;
     tray.hWnd=hwnd;tray.uID=1;tray.uCallbackMessage=iconEvent;
     tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;
-    tray.hIcon=LoadIconW(nullptr,IDI_APPLICATION);wcscpy_s(tray.szTip,L"Say It");
+    wchar_t exe[MAX_PATH]{};
+    DWORD n=GetModuleFileNameW(nullptr,exe,MAX_PATH);
+    if(n>0 && n<MAX_PATH)ExtractIconExW(exe,0,nullptr,&tray.hIcon,1);
+    if(!tray.hIcon)tray.hIcon=CopyIcon(LoadIconW(nullptr,IDI_APPLICATION));
+    wcscpy_s(tray.szTip,L"Say It");
     return Shell_NotifyIconW(NIM_ADD,&tray);
 }
 API void destroyTray(){
     Shell_NotifyIconW(NIM_DELETE,&tray);
+    if(tray.hIcon){DestroyIcon(tray.hIcon);tray.hIcon=nullptr;}
     RemoveWindowSubclass(owner,WindowProc,1);
-    selected.Reset();original.Reset();automation.Reset();
+    pasteAnchor.Reset();selected.Reset();original.Reset();automation.Reset();
 }
 #include "../Recognition.h"
