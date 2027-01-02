@@ -5,15 +5,22 @@ import Carbon.HIToolbox
 import CoreAudio
 
 struct Binding: Codable, Equatable {
-    var key = 49
-    var flags = Int(optionKey | shiftKey)
+    var key: Int
+    var flags: Int
     static let functionKeys = [
         122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
     ]
-    static let presets = [Binding(), Binding(key: 49, flags: Int(controlKey | optionKey)),
+    static let presets = [Binding(), Binding(key: 49, flags: Int(optionKey | shiftKey)), Binding(key: 49, flags: Int(controlKey | optionKey)),
                           Binding(key: 49, flags: Int(controlKey | shiftKey))]
     static let keys: [Int: String] = {
-        var k = [49: "空格"]
+        var k = [
+            10: "§", 53: "Esc", 93: "¥", 94: "_", 95: "数字键盘 ,", 102: "英数", 104: "かな",
+            36: "回车", 48: "Tab", 49: "空格", 51: "删除", 65: "数字键盘 .", 67: "数字键盘 ×",
+            69: "数字键盘 +", 71: "Clear", 75: "数字键盘 /", 76: "数字键盘回车", 78: "数字键盘 −",
+            81: "数字键盘 =", 114: "Help", 115: "Home", 116: "Page Up", 117: "向前删除", 119: "End",
+            121: "Page Down", 123: "←", 124: "→", 125: "↓", 126: "↑",
+        ]
+        for (n, code) in [82,83,84,85,86,87,88,89,91,92].enumerated() { k[code] = "数字键盘 \(n)" }
         for (i, code) in functionKeys.enumerated() { k[code] = "F\(i+1)" }
         for (i, s) in "ASDFHGZXCV_BQWERYT123465_9_078_OU_IP_LJ_K_NM".enumerated() where s != "_" {
             k[i] = String(s)
@@ -33,69 +40,20 @@ struct Binding: Codable, Equatable {
         where flags & Int(code) != 0 { s += text }
         return s + (Self.keys[key] ?? "")
     }
-    init(key: Int = 49, flags: Int = Int(optionKey | shiftKey)) {
+    init(key: Int = kVK_ANSI_W, flags: Int = Int(shiftKey)) {
         self.key = key
         self.flags = flags
     }
     init(event: NSEvent) {
-        key = Int(event.keyCode)
-        flags = 0
-        for (flag, code) in [
-            (NSEvent.ModifierFlags.control, controlKey), (.option, optionKey), (.shift, shiftKey),
-            (.command, cmdKey),
-        ] where event.modifierFlags.contains(flag) { flags |= Int(code) }
+        self.init(key: Int(event.keyCode), flags: Self.modifiers(CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))))
     }
-}
-
-final class Hotkeys {
-    private var handler: EventHandlerRef?
-    private var references = [EventHotKeyRef]()
-    var action: (UInt32, Bool) -> Void = { _, _ in }
-    init() {
-        var events = [
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
-        ]
-        InstallEventHandler(
-            GetApplicationEventTarget(),
-            { _, event, ptr in
-                guard let event, let ptr else { return OSStatus(eventNotHandledErr) }
-                var id = EventHotKeyID()
-                guard
-                    GetEventParameter(
-                        event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-                        nil,
-                        MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr, id.signature == 0x5341_5949
-                else { return OSStatus(eventNotHandledErr) }
-                Unmanaged<Hotkeys>.fromOpaque(ptr).takeUnretainedValue().action(
-                    id.id, GetEventKind(event) == kEventHotKeyPressed)
-                return noErr
-            }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
-    }
-    func register(_ shortcut: Binding, _ paste: Binding?) throws {
-        guard shortcut != paste else { throw ServiceError.message("录音和粘贴不能使用相同的快捷键。") }
-        clear()
-        for (i, item) in [shortcut, paste].enumerated() {
-            guard let b = item else { continue }
-            var ref: EventHotKeyRef?
-            guard b.valid,
-                RegisterEventHotKey(
-                    UInt32(b.key), UInt32(b.flags), EventHotKeyID(signature: 0x5341_5949, id: UInt32(i + 1)),
-                    GetApplicationEventTarget(), 0, &ref) == noErr, let ref
-            else {
-                clear()
-                throw ServiceError.message("快捷键无效或已被占用，请选择其他组合。")
-            }
-            references.append(ref)
-        }
-    }
-    func clear() {
-        for ref in references { UnregisterEventHotKey(ref) }
-        references.removeAll()
-    }
-    deinit {
-        clear()
-        if let handler { RemoveEventHandler(handler) }
+    static func modifiers(_ flags: CGEventFlags) -> Int {
+        var mask = 0
+        if flags.contains(.maskShift) { mask |= Int(shiftKey) }
+        if flags.contains(.maskControl) { mask |= Int(controlKey) }
+        if flags.contains(.maskAlternate) { mask |= Int(optionKey) }
+        if flags.contains(.maskCommand) { mask |= Int(cmdKey) }
+        return mask
     }
 }
 
@@ -257,6 +215,8 @@ struct Target: Equatable {
         guard p.changeCount == version, copy(text) else { return false }
         let inserted = p.changeCount
         restoring = true
+        down.setIntegerValueField(.eventSourceUserData, value: Hotkeys.pasteMarker)
+        up.setIntegerValueField(.eventSourceUserData, value: Hotkeys.pasteMarker)
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.post(tap: .cghidEventTap)

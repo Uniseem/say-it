@@ -52,7 +52,7 @@ jobs:
             Get-Content build/verify.log
             if ($check.ExitCode -ne 0) { throw "Desktop check failed with exit code $($check.ExitCode)" }
           }
-          "0.1.2" | Set-Content -Encoding ascii "$dest/version.txt"
+          "0.1.3" | Set-Content -Encoding ascii "$dest/version.txt"
           $env:BUILD_SHA | Set-Content -Encoding ascii "$dest/commit.txt"
           Compress-Archive -Path "$dest/*" -DestinationPath Say-It-Windows-x64.zip
           (Get-FileHash Say-It-Windows-x64.zip).Hash | Set-Content -Encoding ascii SHA256.txt

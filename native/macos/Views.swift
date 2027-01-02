@@ -271,7 +271,7 @@ struct RootView: View {
                 Text("按键切换").tag(false)
             }.pickerStyle(.segmented)
             LabeledContent("录音快捷键") { ShortcutButton(model: m, slot: .dictation) }
-            Text("点按后录入组合键，或从列表选功能键。若按键调节音量或亮度，请同时按住 Fn。Esc 取消。").font(.caption).foregroundStyle(.secondary)
+            Text("点按后录入组合键，Esc 取消。启用后，按下该组合会触发听写，输入框不会收到主键。").font(.caption).foregroundStyle(.secondary)
         }
     }
     var micPicker: some View {
@@ -337,7 +337,19 @@ struct RootView: View {
                     if m.pasteKey != nil {
                         LabeledContent("粘贴快捷键") { ShortcutButton(model: m, slot: .paste) }
                     }
-                    Button("保存并启用快捷键") { m.enable() }.buttonStyle(.borderedProminent)
+                    HStack {
+                        Label(m.recordingKey ? "正在录入" : m.active ? "已启用 " + m.device.shortcut.label : "未启用",
+                              systemImage: m.active && !m.recordingKey ? "checkmark.circle.fill" : "keyboard")
+                            .foregroundStyle(m.active && !m.recordingKey ? Color.green : Color.secondary)
+                        Spacer()
+                        Button("恢复默认") {
+                            m.keys = Binding()
+                            if m.pasteKey == m.keys { m.pasteKey = nil }
+                            m.device.hold = true
+                            m.enable()
+                        }
+                        Button("保存并启用快捷键") { m.enable() }.buttonStyle(.borderedProminent)
+                    }
                 }
                 Section {
                     NavigationLink("输入设备") { micView }

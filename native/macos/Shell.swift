@@ -354,9 +354,12 @@ struct Overlay: View {
         open()
         return true
     }
+    func applicationDidBecomeActive(_ n: Notification) {
+        model.checkShortcutStatus()
+    }
     func applicationWillTerminate(_ n: Notification) {
         model.endTest()
         model.cancel()
-        model.pause()
+        model.pause(remember: false)
     }
 }

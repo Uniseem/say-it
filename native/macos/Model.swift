@@ -27,6 +27,7 @@ struct Device: Codable {
     var address = "http://127.0.0.1:8790", style = "自然", format = "纯文本", mic = "系统默认"
     var hold = true, configured = false, startSound = false, endSound = false
     var shortcut = Binding(), paste: Binding?
+    var shortcutsPaused: Bool?
 }
 
 @MainActor final class Model: ObservableObject {
@@ -61,6 +62,7 @@ struct Device: Codable {
     var recordingKey: Bool { capturing != nil }
     private var shortcutMonitor: Any?
     private var resignObserver: NSObjectProtocol?
+    private var waitingForPermission = false
     @Published var stage = ""
     @Published var display = ""
     @Published var previous = ""
@@ -106,7 +108,7 @@ struct Device: Codable {
             Task { @MainActor in self?.tick() }
         }
         syncTimer = Timer.scheduledTimer(withTimeInterval: 7, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh(silent: true) }
+            Task { @MainActor in self?.checkShortcutStatus(); self?.refresh(silent: true) }
         }
     }
     func alert(_ title: String, _ detail: String, _ action: String) -> Bool {
@@ -144,7 +146,7 @@ struct Device: Codable {
         if setup < 2 {
             setup = device.configured ? 5 : 2
             page = .home
-            if device.configured { changeWindow(true) }
+            if device.configured { changeWindow(true); resumeShortcuts() }
         }
         refreshTray()
     }
@@ -173,7 +175,7 @@ struct Device: Codable {
             apply(v)
             setup = device.configured ? 5 : 2
             page = .home
-            if device.configured { changeWindow(true) }
+            if device.configured { changeWindow(true); resumeShortcuts() }
             refreshTray()
         }
     }
@@ -191,7 +193,7 @@ struct Device: Codable {
         models = Models()
         prefTask?.cancel()
         endTest()
-        pause()
+        pause(remember: false)
         service = Service(address: "")
         versions = []
         pending = nil
@@ -302,6 +304,7 @@ struct Device: Codable {
             }
             message = ""
             if setup == 2 { setup = 3 }
+            else { resumeShortcuts() }
         }
     }
     enum ShortcutSlot { case dictation, paste }
@@ -311,7 +314,7 @@ struct Device: Codable {
         endCapture()
         message = ""
         capturing = slot
-        // A registered Carbon hotkey would consume the key before the recorder sees it.
+        // Let the recorder receive the currently assigned shortcut, too.
         hotkeys.clear()
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let slot = self.capturing else { return event }
@@ -320,8 +323,9 @@ struct Device: Codable {
                 return event
             }
             if event.isARepeat { return nil }
-            if event.keyCode == 53 { self.endCapture(); return nil }
-            self.chooseShortcut(Binding(event: event), for: slot)
+            let binding = Binding(event: event)
+            if binding.key == 53 && binding.flags == 0 { self.endCapture(); return nil }
+            self.chooseShortcut(binding, for: slot)
             return nil
         }
         resignObserver = NotificationCenter.default.addObserver(
@@ -356,34 +360,77 @@ struct Device: Codable {
         message = ""
         endCapture()
         if slot == .dictation { keys = binding } else { pasteKey = binding }
+        if device.configured && ready { enable() }
     }
     func applyShortcuts(activate: Bool = true) throws {
         endCapture()
-        do { try hotkeys.register(keys, pasteKey) }
-        catch { restoreShortcuts(); throw error }
+        try Hotkeys.validate(keys, pasteKey)
+        if activate {
+            try hotkeys.register(keys, pasteKey)
+        } else {
+            hotkeys.clear()
+        }
         device.shortcut = keys
         device.paste = pasteKey
-        if !activate { hotkeys.clear() }
+        device.shortcutsPaused = false
         active = activate
+        waitingForPermission = !activate
         refreshTray()
+    }
+    private var authorized: Bool {
+        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && AXIsProcessTrusted()
+    }
+    func resumeShortcuts() {
+        guard ready, !recordingKey, speech == nil, device.shortcutsPaused != true,
+              device.configured || waitingForPermission, !active || !hotkeys.enabled else { return }
+        guard authorized else {
+            active = false
+            waitingForPermission = true
+            message = "快捷键未启用，请检查麦克风和辅助功能权限。"
+            return
+        }
+        do {
+            try hotkeys.register(device.shortcut, device.paste)
+            active = true
+            waitingForPermission = false
+            message = ""
+            if setup == 3 { setup = 4 }
+        } catch {
+            active = false
+            waitingForPermission = false
+            message = error.localizedDescription
+        }
+        refreshTray()
+    }
+    func checkShortcutStatus() {
+        guard ready, !recordingKey else { return }
+        if waitingForPermission && authorized { resumeShortcuts() }
+        if active && !hotkeys.enabled {
+            active = false
+            if running { stop() }
+            resumeShortcuts()
+        }
     }
     func enable() {
         guard speech == nil, ready else { return }
         do {
-            let authorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && AXIsProcessTrusted()
             try applyShortcuts(activate: authorized)
-            guard authorized else {
-                message = "已保存快捷键，请完成授权后再次启用。"
+            guard active else {
+                message = "已保存快捷键，请允许使用麦克风和辅助功能。"
                 access()
                 return
             }
             message = "已启用 " + keys.label
             if setup == 3 { setup = 4 }
         } catch {
+            active = hotkeys.enabled
             message = error.localizedDescription
+            refreshTray()
         }
     }
-    func pause() {
+    func pause(remember: Bool = true) {
+        if remember { device.shortcutsPaused = true }
+        waitingForPermission = false
         active = false
         endCapture()
         hotkeys.clear()

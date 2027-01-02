@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 // Exercise the production insertion path without reading a real input field or clipboard.
 @main @MainActor enum InsertionCheck {
@@ -8,6 +9,7 @@ import AppKit
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = Model(preferences: defaults)
         defer { model.pause() }
+        precondition(model.device.hold && model.keys.label == "⇧W")
         func press(_ code: Int, _ flags: NSEvent.ModifierFlags = []) {
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                 timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
@@ -34,20 +36,60 @@ import AppKit
         precondition(!model.recordingKey && model.pasteKey == nil)
         model.captureShortcut(.dictation)
         press(0, [.command, .control, .option, .shift])
-        try model.applyShortcuts()
-        precondition(model.active && Model(preferences: defaults).keys == model.keys)
+        try model.applyShortcuts(activate: false)
+        precondition(Model(preferences: defaults).keys == model.keys)
         model.captureShortcut(.paste)
         press(90, .function)
-        try model.applyShortcuts()
+        try model.applyShortcuts(activate: false)
         precondition(Model(preferences: defaults).pasteKey?.label == "F20")
         model.captureShortcut(.dictation)
         model.endCapture()
-        precondition(model.active && !model.recordingKey)
+        precondition(!model.recordingKey)
+        model.pause()
+        precondition(Model(preferences: defaults).device.shortcutsPaused == true)
+        for (code, flags, name) in [(43, NSEvent.ModifierFlags([.control, .shift]), "⌃⇧,"),
+                                    (49, .option, "⌥空格"), (123, .command, "⌘←"), (13, .shift, "⇧W")] {
+            model.captureShortcut(.dictation)
+            press(code, flags)
+            precondition(model.keys.label == name && !model.recordingKey)
+        }
         print("PASS: local key events, 20 function keys, chords, conflicts, cancellation and preferences")
+    }
+    static func interception() {
+        let shift = Int(shiftKey)
+        let comma = Binding(key: 43, flags: Int(controlKey | shiftKey))
+        var matcher = ShortcutMatcher(Binding(), comma)
+        var actions = [Int]()
+        func send(_ id: UInt32, _ down: Bool) { actions.append(down ? Int(id) : -Int(id)) }
+        func route(_ type: CGEventType, _ code: Int, _ flags: Int, repeatKey: Bool = false, secure: Bool = false) -> Bool {
+            matcher.route(type, key: code, flags: flags, repeated: repeatKey, secure: secure, send: send)
+        }
+        precondition(!route(.keyDown, 13, 0))
+        precondition(!route(.keyUp, 13, shift))
+        precondition(!route(.keyDown, 13, shift, secure: true))
+        precondition(!route(.keyDown, 13, shift | Int(optionKey)))
+        precondition(!route(.keyDown, 13, shift, repeatKey: true))
+        precondition(actions.isEmpty)
+        precondition(route(.keyDown, 13, shift))
+        precondition(route(.keyDown, 13, shift, repeatKey: true))
+        precondition(!route(.keyDown, 12, shift))
+        precondition(route(.keyUp, 13, shift))
+        precondition(actions == [1,-1])
+        precondition(route(.keyDown, 13, shift))
+        precondition(!route(.flagsChanged, 56, 0))
+        precondition(actions == [1,-1,1,-1])
+        precondition(route(.keyDown, 13, 0, repeatKey: true))
+        precondition(route(.keyUp, 13, 0))
+        precondition(route(.keyDown, 43, comma.flags))
+        matcher.interrupt(send: send)
+        precondition(actions == [1,-1,1,-1,2,-2])
+        precondition(!route(.keyUp, 43, 0))
+        print("PASS: exact shortcut suppression, key-up order, repeats, secure input and interruption")
     }
     static func main() async {
         _ = NSApplication.shared
         try! shortcuts()
+        interception()
         let model = Model()
         let caret = Target(pid: 7, identity: 11, start: 2)
         let object = Target(pid: 7, identity: 11, start: 2, length: 1, text: "\u{fffc}")

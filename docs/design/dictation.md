@@ -15,6 +15,8 @@ First-run setup explains microphone access, shortcut and insertion permissions, 
 
 Reject standalone letters, digits and common modifiers such as Shift. Offer only supported single keys on each platform. Check for a sensitive field first. Once allowed, capture immediately without waiting for a network connection. Escape during capture or processing cancels the session, stops retries, discards temporary buffers and prevents late results from reaching the input field.
 
+Default to hold Shift+W. Match the exact modifier set and main key. Suppress the matched main key and repeats while the shortcut is enabled. On release of the main key or a required modifier, submit once in hold mode. Ignore further releases for that press. Keep ordinary typing and other shortcuts available. Restore the saved shortcut after login or local setup unless explicitly paused.
+
 ## Recording and the overlay
 
 ### One operation at a time

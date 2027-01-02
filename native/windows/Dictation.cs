@@ -40,6 +40,15 @@ internal sealed partial class Desktop
     private Session? session;
     private DateTime started,ended,testStarted;
     private int key;
+    private uint requiredFlags;
+    private static uint Modifiers(){
+        uint flags=0;
+        if(GetAsyncKeyState(18)<0)flags|=1;
+        if(GetAsyncKeyState(17)<0)flags|=2;
+        if(GetAsyncKeyState(16)<0)flags|=4;
+        if(GetAsyncKeyState(91)<0||GetAsyncKeyState(92)<0)flags|=8;
+        return flags;
+    }
     private bool pressed,expanded,manual,allowLocal,canRetry,copy,confirmed;
     private string last="",shown="";
     private int target, practiceStart;
@@ -58,6 +67,14 @@ internal sealed partial class Desktop
     }
     private PointInt32? position;
     private int flash;
+    private static readonly Dictionary<int,string> keyNames = new(){
+        [8]="Backspace",[9]="Tab",[13]="Enter",[27]="Esc",[32]="Space",[33]="PageUp",[34]="PageDown",
+        [35]="End",[36]="Home",[37]="Left",[38]="Up",[39]="Right",[40]="Down",[45]="Insert",[46]="Delete",
+        [96]="Num0",[97]="Num1",[98]="Num2",[99]="Num3",[100]="Num4",[101]="Num5",[102]="Num6",[103]="Num7",
+        [104]="Num8",[105]="Num9",[106]="NumMultiply",[107]="NumAdd",[109]="NumSubtract",[110]="NumDot",[111]="NumDivide",
+        [186]=";",[187]="=",[188]=",",[189]="-",[190]=".",[191]="/",[192]="`",[219]="[",[220]="\\",[221]="]",[222]="'",
+        [226]="OEM102"
+    };
     private static (uint flags,int key) ParseKey(string key)
     {
         var parts=key.ToUpperInvariant().Split('+',StringSplitOptions.TrimEntries);
@@ -65,14 +82,15 @@ internal sealed partial class Desktop
         foreach(var s in parts[..^1])flags|=s switch{"ALT"=>1u,"CTRL"=>2u,"SHIFT"=>4u,"WIN"=>8u,_=>throw new FormatException()};
         string end=parts[^1];
         if(end.StartsWith('F')&&int.TryParse(end.AsSpan(1),out int f)&&f is >=1 and <=20)return(flags,111+f);
-        if(flags!=0 && end=="SPACE")return(flags,32);
+        if(flags!=0)foreach(var pair in keyNames)
+            if(string.Equals(pair.Value,end,StringComparison.OrdinalIgnoreCase))return(flags,pair.Key);
         if(flags!=0&&end.Length==1&&char.IsAsciiLetterOrDigit(end[0]))return(flags,end[0]);
         throw new FormatException();
     }
     private static string? KeyLabel(int code, uint flags) {
         string? main = code switch {
             >=112 and <=131 => "F"+(code-111),
-            32 when flags!=0 => "Space",
+            _ when flags!=0 && keyNames.ContainsKey(code) => keyNames[code],
             >=48 and <=57 or >=65 and <=90 when flags!=0 => ((char)code).ToString(),
             _ => null
         };
@@ -80,7 +98,7 @@ internal sealed partial class Desktop
         return ((flags&2)!=0?"Ctrl+":"")+((flags&1)!=0?"Alt+":"")+((flags&4)!=0?"Shift+":"")+((flags&8)!=0?"Win+":"")+main;
     }
     private void Shortcut(bool record){
-        Add(Label("点按「录入按键」后按下 F1 到 F20 或组合键。也可在下方直接输入，例如 Alt+Shift+Space。"));
+        Add(Label("默认按住 Shift+W。支持 F1 到 F20 单键或修饰键加字母、数字、标点等主键。启用后，匹配的按键由 Say It 接收。"));
         var binding=Add(new TextBox{Header="快捷键",Text=record?config.Shortcut:config.Paste});
         var capture=Add(new Button{Content="录入按键"});
         bool listening=false, resume=false;
@@ -104,15 +122,11 @@ internal sealed partial class Desktop
         capture.PreviewKeyDown+=(_,e)=>{
             if(!listening)return;
             int code=(int)e.Key;
-            if(code==9)return;
+            uint flags=Modifiers();
+            if(code==9 && flags==0)return;
             e.Handled=true;
-            if(code==27){FinishCapture();return;}
+            if(code==27 && flags==0){FinishCapture();return;}
             if(code is 16 or 17 or 18 or 91 or 92 or >=160 and <=165)return;
-            uint flags=0;
-            if(GetAsyncKeyState(18)<0)flags|=1;
-            if(GetAsyncKeyState(17)<0)flags|=2;
-            if(GetAsyncKeyState(16)<0)flags|=4;
-            if(GetAsyncKeyState(91)<0||GetAsyncKeyState(92)<0)flags|=8;
             var label=KeyLabel(code,flags);
             if(label==null){Status("单键请使用 F1 到 F20，或选择组合键。",true);return;}
             binding.Text=label;
@@ -135,23 +149,30 @@ internal sealed partial class Desktop
                 if(active)Unbind();
                 if(record)config.Shortcut=value;else config.Paste=value;
                 if(!Bind()){config.Shortcut=old;config.Paste=oldPaste;if(wasActive)Bind();Status("快捷键已占用。",true);return;}
+                config.ShortcutsPaused=false;
                 if(record)config.Hold=mode.SelectedIndex==0;
                 config.Save();Go(config.Setup?"录音与快捷键":"输入设备");
             }catch(FormatException){Status("请使用功能键或有效的组合键。",true);}
         },true));
     }
+    private void AfterConnect(){
+        bool failed=config.Setup && !config.ShortcutsPaused && !active && !Bind();
+        Go(config.Setup?"首页":"系统访问");
+        if(failed)Status("快捷键未启用，请检查是否被其他应用占用。",true);
+    }
     private bool Bind(){
         var binding=ParseKey(config.Shortcut);
         var paste=config.Paste==""?(0u,0):ParseKey(config.Paste);
-        key=binding.key;
+        key=binding.key;requiredFlags=binding.flags;
         if(!RegisterHotKey(hwnd,10,binding.flags|0x4000,key))return false;
         if(paste.Item2!=0&&!RegisterHotKey(hwnd,11,paste.Item1|0x4000,paste.Item2)){Unbind();return false;}
         return active=true;
     }
-    private void Unbind(){UnregisterHotKey(hwnd,10);UnregisterHotKey(hwnd,11);active=false;}
+    private void Unbind(){UnregisterHotKey(hwnd,10);UnregisterHotKey(hwnd,11);active=pressed=false;}
     private void Toggle(){
         if(session!=null||!connected)return;
         if(active)Unbind();else if(!Bind()){Status("快捷键已占用，请重新选择。",true);return;}
+        config.ShortcutsPaused=!active;config.Save();
         Go("首页");
     }
     private void Cleanup(){quitting=true;Unbind();EndTest();Cancel();destroyTray();overlay.Close();}
@@ -196,13 +217,13 @@ internal sealed partial class Desktop
         Panel();current.Begin();
     }
     private void Tick(){
-        if(pressed&&GetAsyncKeyState(key)>=0){pressed=false;if(config.Hold)Stop();}
+        if(pressed&&(GetAsyncKeyState(key)>=0 || (Modifiers()&requiredFlags)!=requiredFlags)){pressed=false;if(config.Hold)Stop();}
         if(test!=null){
             try{test.Read(b=>{if(meter!=null)meter.Value=Peak(b);});}catch{EndTest();}
             if((DateTime.UtcNow-testStarted).TotalSeconds>=12)EndTest();
         }
         var s=session;if(s==null)return;
-        if(GetAsyncKeyState(27)<0){Cancel();return;}
+        if(GetAsyncKeyState(27)<0 && Modifiers()==0){Cancel();return;}
         s.Watch();
         if(!s.Stopped){
             var time=DateTime.UtcNow-started;

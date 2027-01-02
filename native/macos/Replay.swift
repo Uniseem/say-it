@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 
 private struct Request: Decodable {
@@ -100,6 +101,23 @@ private struct ReplayResult: Encodable {
 }
 @main enum Main {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--verify-shortcuts") {
+            let accessibility = AXIsProcessTrusted()
+            let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+            print("Accessibility authorized: \(accessibility). Microphone authorized: \(microphone).")
+            guard accessibility else { exit(2) }
+            let keys = Hotkeys()
+            do {
+                try keys.register(Binding(), nil)
+                let active = keys.enabled
+                keys.clear()
+                print("Session shortcut tap enabled: \(active).")
+                exit(active && microphone ? 0 : 3)
+            } catch {
+                print("Session shortcut tap unavailable.")
+                exit(4)
+            }
+        }
         if CommandLine.arguments.contains("--replay-stdin") {
             Task { @MainActor in
                 while let line = readLine() {

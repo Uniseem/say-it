@@ -82,7 +82,8 @@ extension Model {
 
     func tick() {
         guard let s = speech else { return }
-        if CGEventSource.keyState(.combinedSessionState, key: 53) {
+        if CGEventSource.keyState(.combinedSessionState, key: 53),
+           Binding.modifiers(CGEventSource.flagsState(.combinedSessionState)) == 0 {
             cancel()
             return
         }

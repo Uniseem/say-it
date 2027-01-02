@@ -46,7 +46,8 @@ internal sealed class Device
     public string Style {get;set;} = "自然";
     public string Format {get;set;} = "纯文本";
     public string Mic {get;set;} = "系统默认";
-    public string Shortcut {get;set;} = "Alt+Shift+Space";
+    public string Shortcut {get;set;} = "Shift+W";
+    public bool ShortcutsPaused {get;set;}
     public string Paste {get;set;} = "";
     public bool Hold {get;set;} = true;
     public bool StartSound {get;set;}
@@ -126,12 +127,14 @@ internal sealed partial class Desktop : Window
         using var icon = new BinaryReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory,"SayIt.ico")));
         if (icon.ReadUInt32()!=0x10000 || icon.ReadUInt16()<10) throw new InvalidDataException("Missing icon sizes");
         if (Service.Normalize("localhost：8790/") != "https://localhost:8790") throw new InvalidOperationException("Address normalization");
+        if (ParseKey(new Device().Shortcut)!=(4u,87) || ParseKey("Ctrl+Shift+,")!=(6u,188))
+            throw new InvalidOperationException("Shortcut defaults");
         if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");
         if (KeyLabel(65,0)!=null || KeyLabel(16,0)!=null || KeyLabel(32,0)!=null)
             throw new InvalidOperationException("Unsafe single key");
         for(int code=112;code<=131;code++)
             if (ParseKey(KeyLabel(code,0)!)!=(0u,code)) throw new InvalidOperationException("Function key");
-        foreach(int code in new[]{32,48,65,90,112})
+        foreach(int code in new[]{32,48,65,90,112,87,123}.Concat(keyNames.Keys))
             for(uint flags=1;flags<=15;flags++)
                 if(ParseKey(KeyLabel(code,flags)!)!=(flags,code)) throw new InvalidOperationException("Shortcut round trip");
         var system = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "SayItSystem.dll"));
@@ -248,7 +251,7 @@ internal sealed partial class Desktop : Window
                         await api.Login(url,pwd);
                         connected=true;prefDraft=Pref;config.Address=url;config.Save();
                         if(!api.Styles.Contains(config.Style))config.Style="自然";
-                        Go(config.Setup?"首页":"系统访问");
+                        AfterConnect();
                     }),true));break;
             case "本地模式":
                 Add(Label("直连模型服务，密钥由 Windows 加密保存。无需登录，不同步历史和词典。"));
@@ -265,7 +268,7 @@ internal sealed partial class Desktop : Window
                     api.UseLocal(new Models(asr.Password.Trim(),region,workspace.Text.Trim(),endpoint.Text.Trim(),modelName.Text.Trim(),llm.Password.Trim()));
                     connected=true;prefDraft=Pref;
                     if(!api.Styles.Contains(config.Style))config.Style="自然";
-                    Go(config.Setup?"首页":"系统访问");
+                    AfterConnect();
                     return Task.CompletedTask;
                 }),true));break;
             case "系统访问":
@@ -300,13 +303,13 @@ internal sealed partial class Desktop : Window
                     Add(Label("本地模式    "+api.Device.Models.Model));
                     Row("本机模型","编辑密钥和地址",()=>Go("本地模式"));
                     Row("数据与权限","",()=>Go("数据与权限"));
-                    Add(Btn("连接自托管服务",()=>{if(active)Toggle();connected=false;Go("登录");}));break;
+                    Add(Btn("连接自托管服务",()=>{if(active)Unbind();connected=false;Go("登录");}));break;
                 }
                 Add(Label(config.Address));Add(Label("版本 "+Rev));
                 Row("管理后台","模型和历史记录",()=>Open(config.Address));Row("数据与权限","",()=>Go("数据与权限"));
                 Actions(Btn("同步设置",async()=>await Guard(async()=>{await api.Refresh();Go(page);})),Btn("断开连接",async()=>{
                     if(busy||session!=null||!await Confirm("断开服务连接？","录音快捷键将暂停。","断开连接"))return;
-                    if(active)Toggle();connected=false;last="";prefDraft="";
+                    if(active)Unbind();connected=false;last="";prefDraft="";
                     try{await api.Call("logout",new{});}catch{}
                     Go("登录");
                 }));break;
