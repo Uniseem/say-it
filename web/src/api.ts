@@ -61,3 +61,22 @@ export const stamp = (ms: number) =>
 export const choices = (values: string[]) =>
   values.map((value) => ({ value, label: value }));
 export const presets = ["自然", "正式", "简洁", "结构化"];
+
+export function leave() {
+  sessionStorage.removeItem("token");
+  location.reload();
+}
+export function errorMessage(e: unknown) {
+  return e instanceof Error &&
+    !(e instanceof TypeError || e instanceof SyntaxError)
+    ? e.message
+    : "无法连接服务，请检查网络后重试";
+}
+export function validPassword(value: string) {
+  const size = new TextEncoder().encode(value).length;
+  return size >= 8 && size <= 72;
+}
+export type SettingsProps = {
+  settings: Settings;
+  change: (patch: Partial<Settings>) => void;
+};

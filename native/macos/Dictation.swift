@@ -27,7 +27,7 @@ extension Model {
         let info = Start(
             Mode: dest.length > 0 ? "edit" : "dictate", Selection: dest.text,
             Style: settings.key(device.style), Format: device.format)
-        let s = Speech(service, info)
+        let s = Speech(service, info, settings, models)
         do {
             try mic.start(device.mic) { [weak self, weak s] bytes, peak in
                 DispatchQueue.main.async {
@@ -165,7 +165,6 @@ extension Model {
         guard let s = speech, canLocal, selection.isEmpty, !s.local.isEmpty, result.isEmpty else { return }
         s.cancel()
         submitted = true
-        Task { await s.service.finish(s.start.ID, "cancel") }
         insert(s.local, local: true)
     }
     func insert(_ text: String, local: Bool) {
@@ -199,7 +198,7 @@ extension Model {
     func acknowledge(_ s: Speech, _ outcome: String) {
         guard !submitted else { return }
         submitted = true
-        Task { await s.service.finish(s.start.ID, outcome) }
+        s.record(outcome, result)
     }
     func pasted(_ s: Speech) {
         acknowledge(s, "applied")

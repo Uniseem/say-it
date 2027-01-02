@@ -276,3 +276,54 @@ func TestStudioFlash(t *testing.T) {
 		t.Error("accepted reasoning")
 	}
 }
+
+func TestCrossSegmentRecalculation(t *testing.T) {
+	const first = "下午两点讨论预算，原定八千元。"
+	const second = "等一下，漏算了交通费，最终预算改为一万元。"
+	const corrected = "下午两点讨论预算，之前漏算了交通费，预算改为一万元。"
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) != 2 {
+			t.Error("missing editor request")
+			return
+		}
+		var fields M
+		if err := json.NewDecoder(strings.NewReader(body.Messages[1].Content)).Decode(&fields); err != nil {
+			t.Error(err)
+			return
+		}
+		if fields["transcript"] != first+second || fields["new_speech"] != second || fields["accepted_output"] != nil || strings.Contains(body.Messages[0].Content, "[[APPEND]]") {
+			t.Error("expected a fresh draft with the speech boundary")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(M{"choices": []M{{"message": M{"content": corrected}, "finish_reason": "stop"}}})
+	}))
+	defer srv.Close()
+	got, err := rewrite(t.Context(), models{Base: srv.URL}, Settings{}, Start{Mode: "dictate"}, first+second, first, first, func(_ string, text string) {
+		if text != corrected {
+			t.Error("stale value in preview", text)
+		}
+	})
+	if err != nil || got != corrected || calls.Load() != 1 {
+		t.Fatal(got, err, calls.Load())
+	}
+}
+
+func TestNumericCorrectionBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		source, suffix string
+		want           bool
+	}{
+		{"预算8000元。刚才漏算了交通费。", "最终是1万元。", true},
+		{"Book six seats.", "Actually, make that eight.", true},
+		{"上个月预算八千元。", "这个月预算一万元。", false},
+		{"先订六桌。改成八桌。", "下午三点到。", false},
+		{"在上海开会。", "改到杭州。", false},
+	} {
+		if needsFullRevision(tc.source, tc.suffix) != tc.want {
+			t.Error(tc.source, tc.suffix)
+		}
+	}
+}

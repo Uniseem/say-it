@@ -1,8 +1,10 @@
 # say-it
 
-English · [简体中文](README.zh-CN.md)
+English  [简体中文](README.zh-CN.md)
 
-Say It is an open-source, self-hosted dictation project for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The macOS client uses SwiftUI and AppKit. The Windows client uses C#, WinUI 3 and Win32. Both run TinyASR locally. The Go server serves the React and Astryx console and connects to two models. Qwen-Audio-4 transcribes audio. A separate language model edits the transcript or applies a spoken instruction to the selection.
+Say It is an open-source, self-hosted dictation project for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The macOS client uses SwiftUI and AppKit. The Windows client uses C#, WinUI 3 and Win32. Both run TinyASR locally. The desktop connects directly to both models. The optional Go server hosts the React console, syncs settings, retains text and runs dictionary review. Qwen-Audio-4 transcribes audio. A separate language model edits the transcript or applies a spoken instruction to the selection.
+
+Local mode accepts both model configurations directly on the desktop. Audio goes straight to Model Studio. The text model receives transcripts and selections. This mode still requires access to the providers. It skips history sync and dictionary review.
 
 ## Run the development build
 
@@ -15,7 +17,7 @@ make server
 
 Open [the local console](http://127.0.0.1:8790) and set the instance password before exposing the service. Configure a Model Studio key for both ASR endpoints and one Chat Completions endpoint, model ID and key. The connection check uses synthetic requests that may incur charges. The desktop needs only the server address and password.
 
-The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for HTTPS, or forward HTTP and WebSocket traffic through a TLS reverse proxy. Protect the data directory and its backups. SQLite stores model credentials in plaintext, a bcrypt password verifier and text history, including selections and spoken instructions. Text expires after seven days by default. The application buffers audio in memory. External providers receive the data needed for inference and have their own retention policies.
+The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for HTTPS, or forward HTTP traffic through a TLS reverse proxy. Protect the data directory and its backups. SQLite stores model credentials in plaintext, a bcrypt password verifier and text history, including selections and spoken instructions. Text expires after seven days by default. The application buffers audio in memory. External providers receive the data needed for inference and have their own retention policies.
 
 ## Desktop
 
@@ -24,9 +26,9 @@ Desktop builds use Python 3, Rust with Cargo and the native platform tools. Neit
 - **macOS** — Run `make mac` locally with the macOS 26 SDK and Xcode Command Line Tools. The app targets macOS 13 or later. Open `build/Say It.app`. This is an ad hoc signed development build.
 - **Windows** — Dispatch **Windows desktop** on `main` in Gitea Actions. The `nl-windows` runner builds the x64 app with .NET 8, the Windows App SDK, Rust MSVC and Visual Studio C++ tools. Extract the entire `Say-It-Windows-x64.zip` archive and launch `sayit.exe`. Keep the DLLs and the `models` folder alongside it.
 
-Sign in, select a microphone and shortcut, then enable recording. The default is hold Option/Alt + Shift + Space. Turn off hold mode to toggle recording. Press Escape to cancel. Select text first to edit it. The overlay streams corrections and pastes the final result once. If the target changes or cannot be verified, use Copy. The local insertion button is available only for delayed or failed dictation.
+Choose local mode or sign in, select a microphone and shortcut, then enable recording. The default is hold Option/Alt + Shift + Space. Turn off hold mode to toggle recording. Press Escape to cancel. Select text first to edit it. The overlay streams corrections and pastes the final result once. If the target changes or cannot be verified, use Copy. The local insertion button is available only for delayed or failed dictation.
 
-A single session lasts up to five minutes. If streaming fails, the client retains the full recording in memory until stop and resends it. The server sends FLAC parts of at most 50 seconds, cutting near quiet intervals. A rejected or incomplete long part can be retried once in shorter pieces. See [measurements and limitations](docs/design/qwen-validation.md).
+A single session lasts up to five minutes. If streaming fails, the client retains the full recording in memory until stop and resends it. The client sends FLAC parts of at most 50 seconds, cutting near quiet intervals. A rejected or incomplete long part can be retried once in shorter pieces. See [measurements and limitations](docs/design/qwen-validation.md).
 
 ## Dictionary review and checks
 

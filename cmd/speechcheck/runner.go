@@ -133,7 +133,7 @@ func launch(ctx context.Context, bins executables) (*lane, error) {
 	pwd := make([]byte, 24)
 	rand.Read(pwd)
 	var login struct{ Token string }
-	if e = l.cl.Call(ctx, "login", map[string]any{"Password": base64.RawURLEncoding.EncodeToString(pwd), "Setup": true}, &login); e != nil {
+	if e = l.cl.Call(ctx, "login", map[string]any{"Password": base64.RawURLEncoding.EncodeToString(pwd), "Setup": true, "Desktop": true}, &login); e != nil {
 		return nil, e
 	}
 	l.cl.Token = login.Token
@@ -187,7 +187,7 @@ func (l *lane) run(j job, pcm []byte) (ReplayResult, error) {
 	if st.Style == "" {
 		st.Style = "自然"
 	}
-	req := Replay{PreviewOnly: l.bins.local, URL: l.cl.URL, Token: l.cl.Token, Start: st, Language: j.Language, PCM: pcm, Realtime: j.Live, CancelMS: j.CancelMS, SwitchMS: j.SwitchMS, NextStyle: "正式", NextFormat: "Markdown"}
+	req := Replay{PreviewOnly: l.bins.local, URL: l.cl.URL, Token: l.cl.Token, Start: st, Language: j.Language, PCM: pcm, Realtime: j.Live, DropMS: j.DropMS, CancelMS: j.CancelMS, SwitchMS: j.SwitchMS, NextStyle: "正式", NextFormat: "Markdown"}
 	if l.desktop == nil {
 		p, e := process(l.ctx, l.bins.desktop, "--replay-stdin")
 		if e != nil {
@@ -213,7 +213,7 @@ func (l *lane) run(j job, pcm []byte) (ReplayResult, error) {
 		if j.Expected == "applied" {
 			outcome = "applied"
 		}
-		if err := l.cl.Call(l.ctx, "confirm", map[string]string{"ID": st.ID, "Outcome": outcome}, nil); err != nil {
+		if err := l.cl.Call(l.ctx, "record", Record{Start: st, Raw: answer.Raw, Text: answer.Text, Duration: int64(len(pcm) / 32), Rev: l.config.Rev, Outcome: outcome}, nil); err != nil {
 			return answer, err
 		}
 	}

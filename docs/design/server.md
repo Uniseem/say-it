@@ -1,6 +1,6 @@
 # Single-user server and model setup
 
-English · [简体中文](../zh/design/server.md)
+English  [简体中文](../zh/design/server.md)
 
 One self-hosted instance serves one person across their Mac and Windows devices. The Web console and desktop clients share the same password, settings, dictionary and history. There are no usernames, registration, team roles or separate administrator accounts.
 
@@ -10,7 +10,11 @@ One self-hosted instance serves one person across their Mac and Windows devices.
 2. In the Web console, configure Alibaba Cloud Model Studio for Qwen-Audio-4 speech recognition and choose one LLM. Both are required. The setup page shows connection and capability checks for each.
 3. The desktop sign-in form asks only for the server address and password. Select the primary language in the Web console or during desktop onboarding, then choose the microphone and shortcut and try [dictation](dictation.md).
 
-Keep provider credentials on the server. Store a password verifier and use revocable sessions. Do not put passwords in URLs, logs or sync payloads. The desktop needs no provider keys.
+Local mode accepts both model configurations directly on the desktop. Audio goes straight to Model Studio. The text model receives transcripts and selections. This mode still requires access to the providers. It skips history sync and dictionary review.
+
+Desktop sessions fetch persistent credentials through `/api/device`. macOS uses Keychain and Windows uses current-user DPAPI. Each configured server key replaces its local key and endpoint together. A missing server key inherits the local configuration. Connect only to trusted instances over HTTPS on public networks. Session revocation leaves downloaded keys intact. Rotate them at the provider when needed.
+
+On connection, merge pending local terms by exact spelling, preserving server settings on duplicates. Above 200 entries the server starts an isolated Codex session to select removals. Validate the selection, session and revision before committing the merge atomically. A failed merge leaves both profiles available for retry.
 
 ### Address handling
 
@@ -60,11 +64,11 @@ A 5-minute recording of mono 16 kHz, 16-bit PCM occupies 9,600,000 bytes. Base64
 
 ### Whole-recording recovery
 
-The desktop keeps all PCM for the current operation in memory from the first sample through final ASR confirmation. Upload acknowledgements and finalized sentences never release the beginning of the recording. Both the desktop-to-server connection and the upstream WebSocket can fail independently.
+The desktop retains the current PCM recording in memory through ASR confirmation. Recovery also goes directly to Model Studio.
 
 1. Absorb short jitter in the ordered upload queue while the task remains healthy. A failed handshake, broken connection, unresolved audio gap or missing final acknowledgement marks the stream incomplete. Silence alone is not a failure. Continue capture and TinyASR preview. Stop the failed ASR task, invalidate its LLM work and show the recovery state.
-2. At stop, ask the server for the operation status if the completion acknowledgement was lost. Reuse a confirmed result if available. Otherwise, once online, send the complete buffered recording under the same operation ID with a fresh attempt ID. Coalesce duplicate submissions for that attempt. Do not launch parallel recovery jobs or resend a recording after cancellation.
-3. Recover recordings up to 50 seconds in one request. For longer input, aim for parts of at most 50 seconds, cutting near pauses. This is a tuning choice based on the repeated-speech test. Encode FLAC in memory. The server sends a Base64 audio data URI to the file endpoint and checks the **serialized request size** before each call. If too large, split near a pause, re-encode and check each part again. Preserve sample order and reconcile any overlap at hard cuts. Never report success with a missing part.
+2. After capture stops, recover the entire recording if the stream was incomplete. Serialize attempts and abandon recovery on cancellation.
+3. Recover recordings up to 50 seconds in one request. For longer input, aim for parts of at most 50 seconds, cutting near pauses. This is a tuning choice based on the repeated-speech test. Encode FLAC in memory. The desktop sends a Base64 audio data URI to the file endpoint and checks the **serialized request size** before each call. If too large, split near a pause, re-encode and check each part again. Preserve sample order and reconcile any overlap at hard cuts. Never report success with a missing part.
 4. Request SSE and treat each top-level `text` as the current cumulative transcript for that part. Replace its preview. Flag runaway repetition or a missing tail for retry with shorter parts. Never erase deliberate repetitions solely because the words match. Once all parts finish, replace the entire provisional transcript, including previously finalized streaming sentences. Invalidate stale edits and regenerate from the recovered source with the original settings, dictionary, mode and selection. Commit history and apply the winning result once.
 5. If the network is still down, wait with the recording in memory. A file failure offers retry, cancellation or manual local insertion for dictation. Do not loop on invalid credentials or an unsupported request. An LLM failure after successful ASR retries only the LLM. Manual local insertion, Escape or a sensitive field cancels both ASR paths and associated LLM work, including queued retries. Release all audio on confirmed ASR completion, cancellation or abandonment.
 

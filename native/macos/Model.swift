@@ -38,6 +38,9 @@ struct Device: Codable {
         }
     }
     @Published var page: Page? = .home
+    @Published var models = Models()
+    @Published var localMode = false
+    var ready: Bool {localMode || !service.token.isEmpty}
     @Published var setup = 0
     @Published var password = ""
     @Published var address = ""
@@ -121,6 +124,21 @@ struct Device: Codable {
             do { try await action() } catch { message = error.localizedDescription }
         }
     }
+    func useLocal(_ value:Models) throws {
+        try value.validate()
+        var profile = try Profile.load()
+        profile.models = value
+        try profile.save()
+        localMode = true
+        models = value
+        apply(profile.settings)
+        if setup < 2 {
+            setup = device.configured ? 5 : 2
+            page = .home
+            if device.configured { changeWindow(true) }
+        }
+        refreshTray()
+    }
     func login() {
         guard !password.isEmpty else {
             message = "请输入登录密码。"
@@ -128,14 +146,18 @@ struct Device: Codable {
         }
         perform { [self] in
             let url = try Service.normalize(address)
-            if url.hasPrefix("http://") && !alert("继续使用 HTTP？", "密码、录音和所选文字将通过未加密的连接传输。", "继续连接") { return }
+            if url.hasPrefix("http://") && !alert("继续使用 HTTP？", "密码、模型密钥和文字将通过未加密的连接传输。", "继续连接") { return }
             var s = Service(address: url)
-            let body = try JSONEncoder().encode(["Password": password])
+            let body = try JSONSerialization.data(withJSONObject:["Password": password, "Desktop": true])
             password = ""
             let auth: [String: String] = try await s.read("login", body)
             guard let token = auth["token"], !token.isEmpty else { throw ServiceError.message("未收到有效登录凭据。") }
             s.token = token
-            let v: Settings = try await s.read("settings")
+            let profile = try await s.sync(Profile.load())
+            try profile.save()
+            models = profile.models
+            let v = profile.settings
+            localMode = false
             service = s
             address = url
             device.address = url
@@ -153,9 +175,11 @@ struct Device: Codable {
         changeWindow(true)
     }
     func logout() {
-        guard !busy, speech == nil, alert("断开连接？", "快捷键会暂停，已同步的设置将保留在服务端。", "断开连接") else { return }
+        guard !busy, speech == nil, alert("返回登录？", "快捷键会暂停，本机配置会保留。", "继续") else { return }
         let old = service
-        Task { _ = try? await old.data("logout", Data("{}".utf8)) }
+        if !old.token.isEmpty {Task { _ = try? await old.data("logout", Data("{}".utf8)) }}
+        localMode = false
+        models = Models()
         prefTask?.cancel()
         endTest()
         pause()
@@ -182,11 +206,16 @@ struct Device: Codable {
         let s = service
         Task {
             do {
+                let config: DeviceSync = try await s.read("device")
                 let v: Settings = try await s.read("settings")
                 guard s.token == service.token, !busy, draft == settings.Preferences, speech == nil else {
                     return
                 }
-                if v.Rev > settings.Rev { apply(v) }
+                if v.Rev >= settings.Rev && (config.Models != models || v.Rev > settings.Rev) {
+                    try Profile(models:config.Models,settings:v).save()
+                    models = config.Models
+                    apply(v)
+                }
                 if !silent { message = "已同步    版本 \(v.Rev)" }
             } catch { if !silent { message = error.localizedDescription } }
         }
@@ -202,11 +231,22 @@ struct Device: Codable {
             let local = draft
             let keepDraft = local != settings.Preferences && v.Preferences == settings.Preferences
             do {
-                let next: Settings = try await service.read("settings", JSONEncoder().encode(v))
+                let next: Settings
+                if localMode {
+                    guard (v.Terms?.count ?? 0)<=200 else {throw ServiceError.message("本地词典最多保存 200 个词条。")}
+                    v.Rev += 1
+                    v.Updated = Int64(Date().timeIntervalSince1970*1000)
+                    let old = try Profile.load()
+                    try Profile(models:models,settings:v,pendingTerms:old.pendingTerms || v.Terms != settings.Terms).save()
+                    next = v
+                } else {
+                    next = try await service.read("settings", JSONEncoder().encode(v))
+                    try Profile(models:models,settings:next).save()
+                }
                 let recent = draft
                 apply(next)
                 if recent != local || keepDraft { draft = recent }
-                message = "已同步    版本 \(next.Rev)"
+                message = localMode ? "已保存到本机" : "已同步    版本 \(next.Rev)"
                 then()
             } catch ServiceError.conflict {
                 let remote: Settings = try await service.read("settings")
@@ -220,7 +260,7 @@ struct Device: Codable {
         prefTask = Task {
             try? await Task.sleep(nanoseconds: 900_000_000)
             while busy && !Task.isCancelled { try? await Task.sleep(nanoseconds: 150_000_000) }
-            guard !Task.isCancelled, draft != settings.Preferences, !service.token.isEmpty, pending == nil
+            guard !Task.isCancelled, draft != settings.Preferences, ready, pending == nil
             else { return }
             var v = settings
             v.Preferences = draft
@@ -256,7 +296,7 @@ struct Device: Codable {
         }
     }
     func enable() {
-        guard speech == nil, !service.token.isEmpty else { return }
+        guard speech == nil, ready else { return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, AXIsProcessTrusted() else {
             access()
             message = "请完成授权后再次启用。"

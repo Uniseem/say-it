@@ -5,13 +5,15 @@ server: web
 	go build -trimpath -o build/say-it-server ./cmd/server
 
 web:
-	cd web && npm ci && npm run build && npx astryx doctor --built dist
+	cd web && npm ci && npm run build
 
 models:
 	python3 scripts/models/build.py
 
 mac: models
+	python3 scripts/editor.py
 	mkdir -p "$(APP)/MacOS" "$(APP)/Frameworks" "$(APP)/Resources/models"
+	cp build/editor.json "$(APP)/Resources/"
 	cp scripts/Info.plist "$(APP)/"
 	cp .runtime/models/*.tzf .runtime/models/*.onnx .runtime/models/*.txt "$(APP)/Resources/models/"
 	cp .runtime/models/libtinyasr.dylib "$(APP)/Frameworks/"

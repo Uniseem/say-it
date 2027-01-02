@@ -75,6 +75,45 @@ struct Waveform: View {
 
 struct RootView: View {
     @ObservedObject var m: Model
+    @State private var localEditor = false
+    @State private var config = Models()
+    @State private var configError = ""
+    private func editLocal() {
+        do {
+            config = try Profile.load().models
+            configError = ""
+            localEditor = true
+        } catch {m.message = error.localizedDescription}
+    }
+    private var localForm: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("本地模式").font(.title2.bold())
+            Text("本机直连模型服务，密钥保存在钥匙串中。无需登录，不同步历史和词典。").foregroundStyle(.secondary)
+            Form {
+                Section("阿里云百炼") {
+                    SecureField("API Key",text:$config.ASRKey)
+                    Picker("地域",selection:$config.Region) {
+                        Text("北京").tag("cn-beijing")
+                        Text("新加坡").tag("ap-southeast-1")
+                    }
+                    TextField("工作空间 ID（可选）",text:$config.Workspace)
+                }
+                Section("文字模型") {
+                    TextField("接口地址",text:$config.Base)
+                    TextField("模型名称",text:$config.Model)
+                    SecureField("API Key",text:$config.LLMKey)
+                }
+            }.formStyle(.grouped).frame(height:324)
+            if !configError.isEmpty {Text(configError).foregroundStyle(.red)}
+            HStack {
+                Spacer()
+                Button("取消") {localEditor=false}
+                Button("保存并使用") {
+                    do {try m.useLocal(config); localEditor=false} catch {configError=error.localizedDescription}
+                }.buttonStyle(.borderedProminent)
+            }
+        }.padding(22).frame(width:480)
+    }
     @State private var practice = ""
     @State private var showPrivacy = false
     @State private var searching = ""
@@ -103,7 +142,7 @@ struct RootView: View {
                         Text("Say It").font(.title.bold()).padding(.horizontal, 20).padding(.top, 12)
                     }
                     .safeAreaInset(edge: .bottom, alignment: .leading) {
-                        Label("服务已连接    版本 \(m.settings.Rev)", systemImage: "checkmark.icloud").font(.caption)
+                        Label(m.localMode ? "本地模式" : "服务已连接    版本 \(m.settings.Rev)", systemImage: m.localMode ? "desktopcomputer" : "checkmark.icloud").font(.caption)
                             .foregroundStyle(.secondary).padding(16)
                     }
                     .navigationSplitViewColumnWidth(min: 180, ideal: 202, max: 260)
@@ -144,6 +183,7 @@ struct RootView: View {
                 .font(.callout).padding(10).background(.regularMaterial)
             }
         }
+        .sheet(isPresented:$localEditor,onDismiss:{config=Models()}) {localForm}
         .sheet(isPresented: $showPrivacy) { privacy }
         .sheet(isPresented: $editingWord) { wordEditor }
         .sheet(isPresented: $editingStyle) { styleEditor }
@@ -189,11 +229,11 @@ struct RootView: View {
                 }.frame(maxWidth: .infinity)
             } else if m.setup == 1 {
                 Text("连接你的服务").font(.title.bold())
-                Text("首次使用请先在管理后台设置密码并连接两个模型。").foregroundStyle(.secondary)
+                Text("登录会合并词典并同步密钥。云端已有的密钥优先，空缺时上传本机密钥。").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("服务地址")
                     TextField("https://example.com", text: $m.address)
-                    Text("支持域名、IP 和自定义端口。HTTP 会明文传输密码和内容。").font(.caption).foregroundStyle(.secondary)
+                    Text("支持域名、IP 和自定义端口。HTTP 会明文传输密码、模型密钥和文字。").font(.caption).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("登录密码")
@@ -201,6 +241,7 @@ struct RootView: View {
                 }
                 HStack {
                     Button("打开管理后台") { m.openConsole() }.buttonStyle(.link)
+                    Button("本地模式") {editLocal()}.disabled(m.busy)
                     Spacer()
                     if m.busy { ProgressView().controlSize(.small) }
                     Button("连接") { m.login() }.disabled(m.busy).buttonStyle(.borderedProminent)
@@ -213,7 +254,7 @@ struct RootView: View {
                     Text("允许 Say It 使用系统功能").font(.title.bold())
                     Label("麦克风用于听写和本机声音检测。", systemImage: "mic")
                     Label("辅助功能用于检查输入目标、读取选区和粘贴结果。", systemImage: "accessibility")
-                    Text("语音修改会把所选文字和语音指令发送到你的服务。密码框内禁止录音。").foregroundStyle(.secondary)
+                    Text("语音修改会把所选文字和转录发送到文字模型。密码框内禁止录音。").foregroundStyle(.secondary)
                     HStack {
                         Button("断开连接") { m.logout() }
                         Spacer()
@@ -265,7 +306,7 @@ struct RootView: View {
             TextEditor(text: $practice).font(.body).frame(minHeight: 118).padding(6)
                 .background(.background, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-            Text("练习使用已连接的服务。按 Esc 可取消。").font(.caption).foregroundStyle(.secondary)
+            Text("练习使用当前模型。按 Esc 可取消。").font(.caption).foregroundStyle(.secondary)
         }
     }
     @ViewBuilder var detail: some View {
@@ -332,15 +373,20 @@ struct RootView: View {
         case .server:
             Form {
                 Section {
+                    if m.localMode {
+                        LabeledContent("本地模式", value:m.models.Model)
+                        Button("编辑模型配置") {editLocal()}
+                    } else {
                     LabeledContent("服务地址", value: m.address)
                     LabeledContent("设置版本", value: "\(m.settings.Rev)")
                     Button("打开管理后台") { m.openConsole() }
                     Button("同步设置") { m.refresh() }
+                    }
                 }
                 Section {
-                    NavigationLink("版本记录") { history }
+                    if !m.localMode { NavigationLink("版本记录") { history } }
                     Button("数据与权限") { showPrivacy = true }
-                    Button("断开连接", role: .destructive) { m.logout() }
+                    Button(m.localMode ? "连接自托管服务" : "断开连接", role: .destructive) { m.logout() }
                 }
             }.formStyle(.grouped)
         case .trial:
@@ -381,8 +427,8 @@ struct RootView: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("数据与权限").font(.title2.bold())
             Text("TinyASR 在本机生成预览。录音只在当前操作期间暂存。")
-            Text("自托管服务向语音模型发送录音，文字模型整理转录或根据指令修改选区。外部模型服务有自己的数据政策。")
-            Text("当前服务默认保留文字记录 \(m.settings.Retention) 天，包括原始转录、成稿和选区。")
+            Text("本机直连百炼发送录音，文字模型整理转录或根据指令修改选区。外部模型服务有自己的数据政策。")
+            Text("连接自托管服务后，文字记录保留 \(m.settings.Retention) 天，包括原始转录、成稿和选区。")
             Text("每完成 10 次选区修改，服务端复核一次明确的拼写纠正。")
             HStack {
                 Spacer()
@@ -428,8 +474,8 @@ struct RootView: View {
                             m.saveDraft()
                         })
                 ).frame(height: 120)
-                Text("所有风格均适用，结束输入后自动同步。").foregroundStyle(.secondary)
-                NavigationLink("版本记录") { history }
+                Text(m.localMode ? "所有风格均适用，自动保存到本机。" : "所有风格均适用，结束输入后自动同步。").foregroundStyle(.secondary)
+                if !m.localMode { NavigationLink("版本记录") { history } }
             }
         }.formStyle(.grouped)
     }
@@ -495,7 +541,7 @@ struct RootView: View {
                 }
                 Spacer()
                 Button("取消") { editingStyle = false }
-                Button("保存并同步") {
+                Button(m.localMode ? "保存到本机" : "保存并同步") {
                     var next = m.settings
                     var styles = next.Styles ?? [:]
                     styles[styleKey ?? UUID().uuidString] = Style(Name: n, Instruction: instruction)
@@ -584,7 +630,7 @@ struct RootView: View {
             HStack {
                 Text("\(terms.count) / 200 个词条").font(.headline)
                 Spacer()
-                Button("学习记录") { m.review() }
+                if !m.localMode { Button("学习记录") { m.review() } }
             }
             ProgressView(value: Double(terms.count), total: 200)
             if !m.agent.isEmpty { Text(m.agent).foregroundStyle(.secondary) }
@@ -635,7 +681,7 @@ struct RootView: View {
             if duplicate || value.unicodeScalars.count > 100 {
                 Text(duplicate ? "词条已存在。" : "每个词条最多 100 个字符。").foregroundStyle(.red)
             }
-            if (m.settings.Terms ?? []).count >= 200 { Text("超过上限会自动压缩词典，手动词条也参与。") }
+            if (m.settings.Terms ?? []).count >= 200 { Text(m.localMode ? "本地词典已满，请先移除词条。" : "超过上限会自动压缩词典，手动词条也参与。") }
             HStack {
                 if let term = original {
                     Button(term.Enabled ? "停用" : "启用") {

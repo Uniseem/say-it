@@ -1,116 +1,105 @@
-// Copyright (c) Meta Platforms, Inc. and affiliates.
+import { useEffect, useState } from "react";
+import { api, validPassword, errorMessage } from "./api";
+import { Loading, ErrorText, Field, Button, Icon } from "./ui";
 
-import { api } from "./api";
-
-import { useEffect, useState, type CSSProperties } from "react";
-import { VStack } from "@astryxdesign/core/Layout";
-import { Center } from "@astryxdesign/core/Center";
-import { Text, Heading } from "@astryxdesign/core/Text";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { Button } from "@astryxdesign/core/Button";
-import { Card } from "@astryxdesign/core/Card";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Banner } from "@astryxdesign/core/Banner";
-import { MicrophoneIcon as PackageIcon } from "@heroicons/react/24/outline";
-
-// Standalone auth page paints its own body background (no host shell).
-const pageStyle: CSSProperties = {
-  minHeight: "100dvh",
-  backgroundColor: "var(--color-background-body)",
-};
-// Cap the column at 400px but let it shrink to fit narrow screens (Stack
-// has no maxWidth prop, so it's set here).
-const contentStyle: CSSProperties = {
-  width: "100%",
-  maxWidth: 400,
-};
-
-export default function LoginPage() {
+export default function Login() {
   const [setup, setSetup] = useState<boolean>();
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [password, setPassword] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const [repeat, setRepeat] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
+  function load() {
+    setError("");
     api<{ setup: boolean }>("status")
       .then((r) => setSetup(r.setup))
-      .catch(() => setError("服务不可用"));
-  }, []);
-  const handleSignIn = async () => {
-    if (isLoading || setup === undefined) return;
-    if (setup && password !== confirmPassword) {
-      setError("两次输入的密码不一致");
-      return;
-    }
-    setIsLoading(true);
+      .catch(() => setError("无法连接服务，请稍后重试"));
+  }
+  useEffect(load, []);
+  async function login() {
+    if (busy || setup === undefined || !password) return;
+    if (setup && !validPassword(password))
+      return setError("密码长度应为 8 至 72 字节");
+    if (setup && password !== repeat) return setError("两次输入的密码不一致");
+    setBusy(true);
     try {
-      const res = await api<{ token: string }>("login", {
+      const result = await api<{ token: string }>("login", {
         Setup: setup,
         Password: password,
       });
-      sessionStorage.token = res.token;
+      sessionStorage.setItem("token", result.token);
       location.reload();
     } catch (e) {
-      setError((e as Error).message);
-      setIsLoading(false);
+      setError(errorMessage(e));
+      setBusy(false);
     }
-  };
+  }
   return (
-    <Center role="main" axis="both" padding={6} style={pageStyle}>
-      <VStack gap={4} hAlign="center" style={contentStyle}>
-        {/* Logo */}
-        <VStack gap={2} hAlign="center">
-          <Icon icon={PackageIcon} size="lg" />
-          <Text type="body" weight="bold" size="lg">
-            Say It
-          </Text>
-        </VStack>
-
-        {/* Card */}
-        <Card padding={8} width="100%">
-          <VStack gap={4} hAlign="stretch">
-            <VStack gap={1} hAlign="center">
-              <Heading level={2} accessibilityLevel={1}>
-                {setup ? "初始化服务" : "登录管理后台"}
-              </Heading>
-              <Text type="body" color="secondary" size="sm">
-                {setup
-                  ? "设置一个至少 8 字节的密码，桌面端也使用这个密码。"
-                  : "使用自托管服务的密码登录。"}
-              </Text>
-            </VStack>
-
-            {error && <Banner status="error" title={error} container="card" />}
-
-            <TextInput
-              label="服务密码"
-              value={password}
-              onChange={setPassword}
-              placeholder="输入密码"
-              type="password"
-              size="lg"
-            />
-
-            {setup && (
-              <TextInput
-                label="再次输入密码"
-                value={confirmPassword}
-                onChange={setConfirmPassword}
+    <main className="auth">
+      <section className="block">
+        <div className="inline">
+          <Icon name="WeightRegular" size={24} />
+          <strong>Say It</strong>
+        </div>
+        {setup === undefined ? (
+          error ? (
+            <>
+              <ErrorText message={error} />
+              <Button onClick={load}>重新连接</Button>
+            </>
+          ) : (
+            <Loading />
+          )
+        ) : (
+          <>
+            <h1>{setup ? "设置服务密码" : "登录管理后台"}</h1>
+            <p className="subtle">
+              {setup ? "桌面端和管理后台共用同一密码。" : location.host}
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void login();
+              }}
+            >
+              <Field
+                label="服务密码"
                 type="password"
-                size="lg"
+                autoComplete={setup ? "new-password" : "current-password"}
+                value={password}
+                placeholder={setup ? "8 至 72 字节" : "输入服务密码"}
+                onChange={(v) => {
+                  setPassword(v);
+                  setError("");
+                }}
               />
-            )}
-            <Button
-              label={setup ? "设置密码并进入" : "登录"}
-              isDisabled={!password || setup === undefined}
-              variant="primary"
-              size="lg"
-              isLoading={isLoading}
-              onClick={handleSignIn}
-            />
-          </VStack>
-        </Card>
-      </VStack>
-    </Center>
+              {setup && (
+                <Field
+                  label="确认密码"
+                  type="password"
+                  autoComplete="new-password"
+                  value={repeat}
+                  placeholder="再次输入密码"
+                  onChange={(v) => {
+                    setRepeat(v);
+                    setError("");
+                  }}
+                />
+              )}
+              <ErrorText message={error} />
+              <Button
+                type="submit"
+                kind="fill"
+                disabled={busy || !password || (setup && !repeat)}
+              >
+                {busy ? "正在登录…" : setup ? "设置密码并进入" : "登录"}
+              </Button>
+            </form>
+            <small>
+              {setup ? location.host : "桌面端和管理后台共用同一密码。"}
+            </small>
+          </>
+        )}
+      </section>
+    </main>
   );
 }

@@ -102,13 +102,13 @@ func corpus() []speechCase {
 
 type job struct {
 	speechCase
-	Voice, Language    string
-	Rate, Gain, Noise  float64
-	Lead, Gap, Tail    int
-	Live               bool
-	Parts              []string
-	CancelMS, SwitchMS int
-	Expected           string
+	Voice, Language            string
+	Rate, Gain, Noise          float64
+	Lead, Gap, Tail            int
+	Live                       bool
+	Parts                      []string
+	DropMS, CancelMS, SwitchMS int
+	Expected                   string
 }
 
 func (j job) english() bool { return strings.HasPrefix(j.ID, "english_") }

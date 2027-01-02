@@ -99,7 +99,7 @@ internal sealed partial class Desktop : Window
         tray=!verify && initTray(hwnd,callback)!=0;
         poll.Tick+=(_,_)=>Tick();
         sync.Tick+=async (_,_)=>{
-            if(!connected||busy||session!=null||prefDraft!=Pref||page is "同步冲突" or "编辑风格"||nav.XamlRoot?.Content is null)return;
+            if(api.Local||!connected||busy||session!=null||prefDraft!=Pref||page is "同步冲突" or "编辑风格"||nav.XamlRoot?.Content is null)return;
             await Guard(async ()=>{
                 var old=Rev;await api.Refresh();
                 if(Rev==old)return;
@@ -115,6 +115,7 @@ internal sealed partial class Desktop : Window
     // The UI check needs a desktop session. It never registers global hooks.
     internal static void CheckRuntime()
     {
+        Providers.Check();
         if (Service.Normalize("localhost：8790/") != "https://localhost:8790") throw new InvalidOperationException("Address normalization");
         if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");
         var system = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "SayItSystem.dll"));
@@ -165,7 +166,7 @@ internal sealed partial class Desktop : Window
     private async Task SavePreference(){
         if(!connected||prefDraft==Pref)return;
         if(busy){debounce.Start();return;}
-        await Guard(async()=>{var v=Copy();v["Preferences"]=prefDraft;await api.Save(v);Status("已同步    版本 "+Rev);});
+        await Guard(async()=>{var v=Copy();v["Preferences"]=prefDraft;await api.Save(v);Status(api.Local?"已保存到本机":"已同步    版本 "+Rev);});
     }
     private void Open(string uri)=>Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});
     private async Task<bool> Confirm(string title,string detail,string yes){
@@ -199,7 +200,7 @@ internal sealed partial class Desktop : Window
     }
     private void Go(string target)
     {
-        if(!connected && target is not ("登录" or "欢迎" or "数据与权限"))return;
+        if(!connected && target is not ("登录" or "本地模式" or "欢迎" or "数据与权限"))return;
         if(page=="同步冲突" && target!="同步冲突"){Status("请先选择要保留的版本。");return;}
         if(target!="输入设备")EndTest();
         var setup=!connected||!config.Setup;
@@ -220,16 +221,35 @@ internal sealed partial class Desktop : Window
                 var address=Add(new TextBox{Header="服务地址",Text=config.Address,PlaceholderText="https://example.com"});
                 Add(Label("支持域名、IP 地址和自定义端口。首次部署请先在管理后台设置密码。"));
                 var password=Add(new PasswordBox{Header="登录密码"});
-                Actions(Btn("打开管理后台",()=>{try{Open(Service.Normalize(address.Text));}catch{Status("请检查服务地址",true);}}),
+                Add(Label("连接后同步模型密钥和词典。云端已有的密钥会覆盖本机对应配置，空缺的密钥由本机补齐。"));
+                Actions(Btn("本地模式",()=>Go("本地模式")),Btn("打开管理后台",()=>{try{Open(Service.Normalize(address.Text));}catch{Status("请检查服务地址",true);}}),
                     Btn("连接",async()=>await Guard(async()=>{
                         string url=Service.Normalize(address.Text);
-                        if(url.StartsWith("http://")&&!await Confirm("继续使用 HTTP？","密码、录音和选区会明文传输。","继续连接"))return;
+                        if(url.StartsWith("http://")&&!await Confirm("继续使用 HTTP？","密码、模型密钥和文字会明文传输。","继续连接"))return;
                         string pwd=password.Password;password.Password="";
                         await api.Login(url,pwd);
                         connected=true;prefDraft=Pref;config.Address=url;config.Save();
                         if(!api.Styles.Contains(config.Style))config.Style="自然";
                         Go(config.Setup?"首页":"系统访问");
                     }),true));break;
+            case "本地模式":
+                Add(Label("直连模型服务，密钥由 Windows 加密保存。无需登录，不同步历史和词典。"));
+                Models saved;
+                try{saved=Profile.Load().Models;}catch{Status("无法读取本机配置。",true);break;}
+                var asr=Add(new PasswordBox{Header="百炼 API Key",Password=saved.ASRKey});
+                var region=saved.Region;
+                Add(Pick(new[]{"cn-beijing","ap-southeast-1"},region,x=>region=x));
+                var workspace=Add(new TextBox{Header="工作空间 ID（可选）",Text=saved.Workspace});
+                var endpoint=Add(new TextBox{Header="文字模型 API 地址",Text=saved.Base});
+                var modelName=Add(new TextBox{Header="模型名称",Text=saved.Model});
+                var llm=Add(new PasswordBox{Header="文字模型 API Key",Password=saved.LLMKey});
+                Actions(Btn("返回",()=>Go(connected?"服务与同步":"登录")),Btn("保存并使用",async()=>await Guard(()=>{
+                    api.UseLocal(new Models(asr.Password.Trim(),region,workspace.Text.Trim(),endpoint.Text.Trim(),modelName.Text.Trim(),llm.Password.Trim()));
+                    connected=true;prefDraft=Pref;
+                    if(!api.Styles.Contains(config.Style))config.Style="自然";
+                    Go(config.Setup?"首页":"系统访问");
+                    return Task.CompletedTask;
+                }),true));break;
             case "系统访问":
                 Add(Label("仅主动触发时采集声音。请允许桌面应用访问麦克风。密码框和无法确认安全性的输入框不会录音。"));
                 Add(Btn("打开麦克风隐私设置",()=>Open("ms-settings:privacy-microphone")));
@@ -258,6 +278,12 @@ internal sealed partial class Desktop : Window
                 practice=Add(new TextBox{AcceptsReturn=true,Height=185,TextWrapping=TextWrapping.Wrap,PlaceholderText="在这里练习"});
                 Actions(Btn("修改快捷键",()=>Go("录音快捷键")),Btn("完成",()=>{config.Setup=true;config.Save();Go("首页");},true));break;
             case "服务与同步":
+                if(api.Local){
+                    Add(Label("本地模式    "+api.Device.Models.Model));
+                    Row("本机模型","编辑密钥和地址",()=>Go("本地模式"));
+                    Row("数据与权限","",()=>Go("数据与权限"));
+                    Add(Btn("连接自托管服务",()=>{if(active)Toggle();connected=false;Go("登录");}));break;
+                }
                 Add(Label(config.Address));Add(Label("版本 "+Rev));
                 Row("管理后台","模型和历史记录",()=>Open(config.Address));Row("数据与权限","",()=>Go("数据与权限"));
                 Actions(Btn("同步设置",async()=>await Guard(async()=>{await api.Refresh();Go(page);})),Btn("断开连接",async()=>{
@@ -267,8 +293,8 @@ internal sealed partial class Desktop : Window
                     Go("登录");
                 }));break;
             case "数据与权限":
-                Add(Label("TinyASR 在本机预览。自托管服务将录音交给语音识别模型，并由文字模型整理转录或修改选区。仅处理时暂存音频。"));
-                Add(Label("选区修改会发送所选文字。转录、成稿和选区默认保留 7 天，实际期限以管理后台为准。"));
+                Add(Label("TinyASR 在本机预览。本机将音频直发百炼，将转录与选区直发文字模型。录音仅在本次会话中暂存。"));
+                Add(Label("连接自托管服务后，转录、成稿和选区默认保留 7 天，实际期限以管理后台为准。"));
                 Add(Btn("返回",()=>Go(connected?"服务与同步":"登录")));break;
             case "使用指南":
                 Row("试用听写和选区修改","按 Esc 取消",()=>Go("练习听写"));Row("无法录音","检查设备",()=>Go("输入设备"));

@@ -62,7 +62,7 @@ struct Service {
     }
     func request(_ op: String, body: Data? = nil) throws -> URLRequest {
         guard let url = URL(string: address + "/api/" + op) else { throw ServiceError.message("服务地址无效。") }
-        var r = URLRequest(url: url, timeoutInterval: 12)
+        var r = URLRequest(url: url, timeoutInterval: op == "device" ? 110 : 12)
         if !token.isEmpty { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body {
             r.httpMethod = "POST"
@@ -84,10 +84,7 @@ struct Service {
     func read<T: Decodable>(_ op: String, _ body: Data? = nil) async throws -> T {
         try JSONDecoder().decode(T.self, from: await data(op, body))
     }
-    func finish(_ id: String, _ outcome: String) async {
-        let body = try? JSONEncoder().encode(["ID": id, "Outcome": outcome])
-        _ = try? await data(outcome == "cancel" ? "cancel" : "confirm", body)
-    }
+
 }
 
 final class Preview {
@@ -179,13 +176,16 @@ struct Event: Codable {
     let service: Service
     var start: Start
     var event: (Event) -> Void = { _ in }
-    private var socket: URLSessionWebSocketTask?
-    private var sender: Task<Void, Never>?, receiver: Task<Void, Never>?, retry: Task<Void, Never>?
-    private var queue: AsyncStream<URLSessionWebSocketTask.Message>.Continuation?
+    let provider: Providers
+    let settings: Settings
+    private var input: Task<Void,Never>?, editor: Task<Void,Never>?
+    private var queue: AsyncStream<Data>.Continuation?
+    private var revision = 0, duration = 0
+    private var committed = "", complete = false
     private var localQueue: AsyncStream<Data>.Continuation?
     private var decoder: Task<Void, Never>?
     private var pcm = Data()
-    private var generation = 0, tries = 0
+    private var generation = 0
     private var offline = false, terminal = false
     private var deadline = Date.distantFuture
     private(set) var stopped = false, local = "", raw = "", source = "", accepted = ""
@@ -193,7 +193,9 @@ struct Event: Codable {
         guard !source.isEmpty, raw.hasPrefix(source) else { return raw }
         return accepted + raw.dropFirst(source.count)
     }
-    init(_ service: Service, _ start: Start) {
+    init(_ service: Service, _ start: Start, _ settings: Settings, _ models: Models, loopback: String? = nil) {
+        self.settings = settings
+        self.provider = Providers(c: models,loopback: loopback)
         self.service = service
         self.start = start
     }
@@ -212,7 +214,8 @@ struct Event: Codable {
             }
             if !Task.isCancelled { await self?.receiveLocal(engine.feed(nil)) }
         }
-        connect()
+        offline = start.File
+        if !offline { recognize(false) }
     }
     func receiveLocal(_ text: String?) {
         guard !terminal else { return }
@@ -231,148 +234,140 @@ struct Event: Codable {
         if data.isEmpty { return }
         pcm.append(data)
         localQueue?.yield(data)
-        if !offline { send(.data(data)) }
+        if !offline { queue?.yield(data) }
     }
     func stop() {
         guard !stopped && !terminal else { return }
         stopped = true
         localQueue?.finish()
-        if offline {
-            recover()
-        } else {
-            deadline = Date().addingTimeInterval(start.File ? 100 : 20)
-            send(.string("{\"Kind\":\"stop\"}"))
-        }
+        duration = pcm.count/32
+        queue?.finish()
+        if offline { recognize(true) }
+        else { deadline = Date().addingTimeInterval(20) }
     }
     func change(_ style: String, _ format: String) {
+        guard !terminal else { return }
         start.Style = style
         start.Format = format
-        if !offline && !terminal {
-            let options = Event(Kind: "style", Text: json(start))
-            send(.string(json(options)))
-        }
+        resetEditor()
+        edit()
     }
     func retryNow() {
-        if offline {
-            tries = 0
-            recover()
-        } else {
-            deadline = Date().addingTimeInterval(100)
-            change(start.Style, start.Format)
-        }
+        guard stopped && !terminal else { return }
+        if complete { edit() } else { recognize(true) }
     }
     func checkTimeout() { if !terminal && Date() > deadline { lost() } }
     func cancel() {
-        terminal = true
-        disconnect()
-        retry?.cancel()
+        terminal=true
+        generation += 1
+        revision += 1
+        queue?.finish()
+        input?.cancel()
+        editor?.cancel()
         decoder?.cancel()
         localQueue?.finish()
         pcm.removeAll()
     }
-    private func json<T: Encodable>(_ value: T) -> String {
-        String(decoding: try! JSONEncoder().encode(value), as: UTF8.self)
+    func record(_ outcome: String, _ text: String) {
+        guard outcome != "cancel", !service.token.isEmpty, !text.isEmpty else { return }
+        let record: JSON = ["ID":start.ID,"Mode":start.Mode,"Selection":start.Selection,"Style":start.Style,
+            "Format":start.Format,"Duration":duration,"Raw":raw,"Text":text,"Rev":settings.Rev,"Outcome":outcome]
+        guard let data=try? JSONSerialization.data(withJSONObject:record) else {return}
+        Task { _ = try? await service.data("record",data) }
     }
-    private func send(_ message: URLSessionWebSocketTask.Message) {
-        if case .dropped = queue?.yield(message) { lost() }
+    private func resetEditor() {
+        revision += 1
+        editor?.cancel()
+        editor=nil
+        source=""
+        accepted=""
     }
-    private func disconnect() {
+    func lost() {
+        guard !offline && !terminal && !complete else {return}
         generation += 1
-        queue?.finish()
-        queue = nil
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-        sender?.cancel()
-        receiver?.cancel()
+        offline=true
         deadline = .distantFuture
+        input?.cancel()
+        queue?.finish()
+        resetEditor()
+        raw=""
+        committed=""
+        event(Event(Kind:"offline",Text:"连接中断，录完后恢复"))
+        if stopped {recognize(true)}
     }
-    private func lost(manual: Bool = false) {
-        guard !offline && !terminal else { return }
-        disconnect()
-        offline = true
-        source = ""
-        accepted = ""
-        raw = ""
-        if !manual {
-            event(Event(Kind: "offline", Text: "连接中断，录完后恢复"))
-            if stopped { recover() }
+    private func received(_ id:Int,_ text:String,_ final:Bool) {
+        guard id==generation && !terminal else {return}
+        raw=text
+        event(Event(Kind:"asr",Text:text))
+        if final && start.Mode=="dictate" {committed=text;edit()}
+    }
+    private func recognize(_ file:Bool) {
+        generation += 1
+        let id=generation
+        let (stream,handle)=AsyncStream.makeStream(of:Data.self)
+        queue=handle
+        if file && !start.File {event(Event(Kind:"recovering",Text:"正在恢复完整录音"))}
+        let update: @Sendable (String,Bool) async -> Void = { [weak self] text, final in
+            await self?.received(id,text,final)
+        }
+        input=Task {
+            do {
+                try provider.c.validate()
+                let text:String
+                if file {text=try await provider.recover(pcm,update:update)}
+                else {text=try await provider.realtime(stream,update:update)}
+                guard id==generation && !terminal else {return}
+                guard stopped else {throw InputFailure.incomplete}
+                if !file && text.isEmpty && pcm.withUnsafeBytes({say_voiced($0.bindMemory(to:UInt8.self).baseAddress,Int32(pcm.count)) != 0}) {throw InputFailure.incomplete}
+                deadline = .distantFuture
+                raw=text
+                committed=text
+                complete=true
+                guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+                    event(Event(Kind:"empty",Text:"没有识别到语音"))
+                    return
+                }
+                event(Event(Kind:"editing",Text:text))
+                edit()
+            } catch {
+                guard id==generation && !terminal else {return}
+                if !file {lost()}
+                else {event(Event(Kind:"retry",Text:(error as? ServiceError)?.localizedDescription ?? "识别失败，请检查百炼配置和网络。"))}
+            }
         }
     }
-    private func recover() {
-        retry?.cancel()
-        guard tries < 3 else {
-            event(Event(Kind: "retry", Text: "网络未恢复，录音暂存在本机。"))
+    private func edit() {
+        guard !terminal, editor==nil, !committed.isEmpty, complete || start.Mode=="dictate" else {return}
+        let text=committed
+        if source==text && !accepted.isEmpty {
+            if complete {
+                cancel()
+                event(Event(Kind:"result",Text:accepted))
+            }
             return
         }
-        tries += 1
-        retry = Task {
-            try? await Task.sleep(nanoseconds: UInt64(tries) * 400_000_000)
-            guard !Task.isCancelled && !terminal else { return }
-            start.File = true
-            offline = false
-            event(Event(Kind: "recovering", Text: "正在恢复完整录音"))
-            connect()
-            deadline = Date().addingTimeInterval(100)
-            for offset in stride(from: 0, to: pcm.count, by: 65536) {
-                send(.data(pcm.subdata(in: offset..<min(pcm.count, offset + 65536))))
-            }
-            send(.string("{\"Kind\":\"stop\"}"))
-        }
-    }
-    private func connect() {
-        guard var request = try? service.request("speech"),
-            var url = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
-        else { return }
-        url.scheme = url.scheme == "https" ? "wss" : "ws"
-        request.url = url.url
-        request.timeoutInterval = 120
-        let ws = Service.session.webSocketTask(with: request)
-        ws.maximumMessageSize = 1_048_576
-        socket = ws
-        let id = generation
-        let (messages, input) = AsyncStream.makeStream(
-            of: URLSessionWebSocketTask.Message.self, bufferingPolicy: .bufferingOldest(256))
-        queue = input
-        send(.string(json(start)))
-        ws.resume()
-        sender = Task {
-            do { for await packet in messages { try await ws.send(packet) } } catch {
-                if id == generation { lost() }
-            }
-        }
-        receiver = Task {
+        revision += 1
+        let id=revision
+        editor=Task {
             do {
-                while id == generation {
-                    let message = try await ws.receive()
-                    guard id == generation else { return }
-                    let data: Data
-                    switch message {
-                    case .data(let d): data = d
-                    case .string(let s): data = Data(s.utf8)
-                    @unknown default: continue
-                    }
-                    var e = try JSONDecoder().decode(Event.self, from: data)
-                    if stopped && (start.File || ["editing", "preview"].contains(e.Kind)) {
-                        deadline = Date().addingTimeInterval(100)
-                    }
-                    switch e.Kind {
-                    case "asr", "editing": raw = e.Text
-                    case "segment":
-                        source = e.Source ?? ""
-                        accepted = e.Text
-                    case "recover", "busy":
-                        lost()
-                        return
-                    case "fileFailed":
-                        lost(manual: true)
-                        e.Kind = "retry"
-                    case "retry": deadline = .distantFuture
-                    case "error", "empty", "result": cancel()
-                    default: break
-                    }
-                    event(e)
+                let result=try await provider.rewrite(settings,start,text,source,accepted) { [weak self] draft in
+                    guard let self,self.revision==id,self.complete,self.committed==text,!self.terminal else {return}
+                    self.event(Event(Kind:"preview",Text:draft))
                 }
-            } catch { if id == generation { lost() } }
+                guard id==revision && !terminal else {return}
+                source=text
+                accepted=result
+                if !complete || text != committed {event(Event(Kind:"segment",Text:result,Source:text))}
+            } catch {
+                guard id==revision && !terminal else {return}
+                if text==committed {
+                    editor=nil
+                    if complete {event(Event(Kind:"retry",Text:(error as? ServiceError)?.localizedDescription ?? "整理失败，请检查文字模型和网络。"))}
+                    return
+                }
+            }
+            editor=nil
+            edit()
         }
     }
 }

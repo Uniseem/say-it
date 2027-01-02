@@ -32,7 +32,7 @@ jobs:
           & ./scripts/build-windows.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $dest = 'build/windows'
-          foreach ($path in 'tinyasr.dll','SayItSystem.dll','sayit.exe','models/zh.tzf','models/en-ru-uk.tzf','models/silero_vad.onnx') {
+          foreach ($path in 'editor.json','tinyasr.dll','SayItSystem.dll','sayit.exe','models/zh.tzf','models/en-ru-uk.tzf','models/silero_vad.onnx') {
             if (!(Test-Path "$dest/$path")) { throw "Missing $path" }
           }
           $process = Get-Process -Id $PID
@@ -52,6 +52,7 @@ jobs:
             Get-Content build/verify.log
             if ($check.ExitCode -ne 0) { throw "Desktop check failed with exit code $($check.ExitCode)" }
           }
+          "0.1.0" | Set-Content -Encoding ascii "$dest/version.txt"
           $env:BUILD_SHA | Set-Content -Encoding ascii "$dest/commit.txt"
           Compress-Archive -Path "$dest/*" -DestinationPath Say-It-Windows-x64.zip
           (Get-FileHash Say-It-Windows-x64.zip).Hash | Set-Content -Encoding ascii SHA256.txt

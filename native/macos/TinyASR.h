@@ -6,3 +6,4 @@ void *tinyasr_session_new(const void *, const char *, double (*)(void), uint32_t
 const char *tinyasr_session_push(void *, const float *, size_t);
 const char *tinyasr_session_finish(void *);
 void tinyasr_session_free(void *);
+#include "../Recognition.h"

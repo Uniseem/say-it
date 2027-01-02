@@ -3,126 +3,194 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"sync/atomic"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/Uniseem/say-it/internal/protocol"
+	. "github.com/Uniseem/say-it/internal/protocol"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/mewkiz/flac"
 )
 
-// The production executable must preserve the complete recording across
-// disconnects. The loopback peer never connects to a model provider.
 func TestNativeReplay(t *testing.T) {
-	executable := os.Getenv("SAYIT_TEST_DESKTOP")
-	if executable == "" {
+	binaryPath := os.Getenv("SAYIT_TEST_DESKTOP")
+	if binaryPath == "" {
 		t.Skip("set SAYIT_TEST_DESKTOP to the compiled macOS client")
 	}
-	for _, mode := range []string{"dictate", "edit", "recover", "cancel"} {
+	for _, mode := range []string{"dictate", "edit", "recover", "cancel", "long", "quiet"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			var replies, attempts atomic.Int32
-			var cancelled atomic.Bool
-			expected := bytes.Repeat([]byte{67, 24, 96, 17}, 8000)
-			start := protocol.Start{ID: "case-" + mode, Mode: "dictate", Format: "纯文本", Style: "自然"}
+			pcm := bytes.Repeat([]byte{67, 24, 96, 17}, 8000)
+			if mode == "long" {
+				pcm = bytes.Repeat(pcm, 53)
+			}
+			if mode == "quiet" {
+				clear(pcm)
+			}
+			start := Start{ID: "case", Mode: "dictate", Format: "纯文本", Style: "自然", File: mode == "long" || mode == "quiet"}
 			if mode == "edit" {
 				start.Mode = "edit"
 				start.Selection = "Git tea"
 			}
+			var recovered bytes.Buffer
+			var lock sync.Mutex
+			calls, parts := 0, 0
 			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer test" {
-					t.Error("session missing")
-					w.WriteHeader(401)
+				key := "asr"
+				switch r.URL.Path {
+				case "/api/device", "/api/settings":
+					key = "desktop"
+				case "/chat/completions":
+					key = "editor"
+				}
+				if r.Header.Get("Authorization") != "Bearer "+key {
+					t.Error("wrong credentials")
+					w.WriteHeader(403)
 					return
 				}
-				if r.URL.Path == "/api/cancel" {
-					cancelled.Store(true)
-					w.Write([]byte("{}"))
-					return
-				}
-				conn, e := websocket.Accept(w, r, nil)
-				if e != nil {
-					t.Error(e)
-					return
-				}
-				defer conn.CloseNow()
-				conn.SetReadLimit(128 << 10)
-				var got protocol.Start
-				if e = wsjson.Read(ctx, conn, &got); e != nil {
-					if mode != "cancel" {
-						t.Error(e)
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/device":
+					fmt.Fprintf(w, `{"Models":{"ASRKey":"asr","LLMKey":"editor","Region":"cn-beijing","Workspace":"","Base":"http://%s","Model":"deepseek-flash"},"Terms":[]}`, r.Host)
+				case "/api/settings":
+					json.NewEncoder(w).Encode(Settings{Language: "zh-Hans", Terms: []Term{{Word: "Gitea", Enabled: true}, {Word: "hidden"}}})
+				case "/chat/completions":
+					b, _ := io.ReadAll(r.Body)
+					if !bytes.Contains(b, []byte("Gitea")) || bytes.Contains(b, []byte("hidden")) || (mode == "edit") != bytes.Contains(b, []byte("selected_text")) {
+						t.Error("editor input")
 					}
-					return
-				}
-				attempt := attempts.Add(1)
-				if got.ID != start.ID || got.Selection != start.Selection || got.Mode != start.Mode || got.File != (attempt == 2) {
-					t.Errorf("unexpected session %+v", got)
-					return
-				}
-				var pcm []byte
-				for {
-					kind, b, e := conn.Read(ctx)
-					if e != nil {
-						if mode != "cancel" {
-							t.Error(e)
+					lock.Lock()
+					calls++
+					lock.Unlock()
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Gitea"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+				case "/api/v1/services/aigc/multimodal-generation/generation":
+					var body struct {
+						Input struct {
+							Messages []struct {
+								Content []struct {
+									Audio struct{ Data string } `json:"input_audio"`
+								}
+							}
 						}
-						return
 					}
-					if mode == "recover" && attempt == 1 {
-						return
-					}
-					if kind == websocket.MessageBinary {
-						pcm = append(pcm, b...)
-						continue
-					}
-					var event protocol.Event
-					if json.Unmarshal(b, &event) != nil || event.Kind != "stop" {
-						t.Error("missing stop")
-						return
-					}
-					break
-				}
-				if !bytes.Equal(pcm, expected) {
-					t.Errorf("corrupt recording: %d bytes", len(pcm))
-					return
-				}
-				replies.Add(1)
-				for _, v := range []protocol.Event{{Kind: "asr", Text: "预算八千"}, {Kind: "segment", Source: "预算八千", Text: "预算八千。"}, {Kind: "editing", Text: "预算八千，改为一万"}, {Kind: "preview", Text: "预算一万"}, {Kind: "result", Text: "预算一万元。"}} {
-					if e = wsjson.Write(ctx, conn, v); e != nil {
+					if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
 						t.Error(e)
 						return
 					}
+					data, e := base64.StdEncoding.DecodeString(strings.TrimPrefix(body.Input.Messages[0].Content[0].Audio.Data, "data:audio/flac;base64,"))
+					if e != nil {
+						t.Error(e)
+						return
+					}
+					f, e := flac.New(bytes.NewReader(data))
+					if e != nil {
+						t.Error(e)
+						return
+					}
+					lock.Lock()
+					defer lock.Unlock()
+					parts++
+					for {
+						frame, e := f.ParseNext()
+						if e == io.EOF {
+							break
+						}
+						if e != nil {
+							t.Error(e)
+							return
+						}
+						for _, s := range frame.Subframes[0].Samples {
+							binary.Write(&recovered, binary.LittleEndian, int16(s))
+						}
+					}
+					fmt.Fprint(w, `{"text":"Git tea"}`)
+				case "/api-ws/v1/inference":
+					ws, e := websocket.Accept(w, r, nil)
+					if e != nil {
+						return
+					}
+					defer ws.CloseNow()
+					var msg map[string]any
+					if wsjson.Read(ctx, ws, &msg) != nil {
+						return
+					}
+					if mode == "recover" {
+						return
+					}
+					send := func(kind string, payload any) {
+						wsjson.Write(ctx, ws, map[string]any{"header": map[string]string{"event": kind}, "payload": payload})
+					}
+					send("task-started", nil)
+					var got []byte
+					for {
+						kind, b, e := ws.Read(ctx)
+						if e != nil {
+							return
+						}
+						if kind == websocket.MessageText {
+							break
+						}
+						got = append(got, b...)
+					}
+					if mode == "cancel" {
+						return
+					}
+					if !bytes.Equal(got, pcm) {
+						t.Error("stream lost audio")
+					}
+					send("result-generated", map[string]any{"output": map[string]any{"sentence": map[string]any{"sentence_id": 1, "sentence_end": true, "text": "Git tea"}}})
+					send("task-finished", nil)
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					w.WriteHeader(404)
 				}
 			}))
 			defer stub.Close()
-			req := protocol.Replay{Start: start, URL: stub.URL, PCM: expected, Language: "zh-Hans", Token: "test", Realtime: mode == "recover" || mode == "cancel"}
+			req := Replay{URL: stub.URL, Token: "desktop", MockProvider: true, Start: start, Language: "zh-Hans", PCM: pcm}
 			if mode == "cancel" {
-				req.CancelMS = 250
+				req.CancelMS = 100
+				req.Realtime = true
 			}
 			b, _ := json.Marshal(req)
-			cmd := exec.CommandContext(ctx, executable, "--replay-stdin")
-			cmd.Stdin = bytes.NewReader(append(b, '\n'))
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatal(err)
+			cmd := exec.CommandContext(ctx, binaryPath, "--replay-stdin")
+			cmd.Stdin = bytes.NewReader(append(b, 10))
+			out, e := cmd.Output()
+			var result ReplayResult
+			if e != nil || json.Unmarshal(out, &result) != nil {
+				t.Fatal(e)
 			}
-			var result protocol.ReplayResult
-			if err = json.Unmarshal(out, &result); err != nil {
-				t.Fatal(err)
-			}
-			if mode == "cancel" {
-				if !cancelled.Load() || result.Status != "cancel" || replies.Load() != 0 {
-					t.Errorf("cancel failed: %+v", result)
+			lock.Lock()
+			defer lock.Unlock()
+			if mode == "quiet" || mode == "cancel" {
+				if calls != 0 || result.Text != "" || result.Status != map[string]string{"quiet": "empty", "cancel": "cancel"}[mode] {
+					t.Error(result)
 				}
-			} else if replies.Load() != 1 || result.Text != "预算一万元。" || result.Recovered != (mode == "recover") || result.Segments != 1 || result.Previews != 1 {
-				t.Errorf("unexpected replay result: %+v", result)
+				return
+			}
+			if result.Status != "result" || result.Text != "Gitea" || calls != 1 || result.Recovered != (mode == "recover") {
+				t.Error(result, calls)
+			}
+			if mode == "long" || mode == "recover" {
+				if !bytes.Equal(pcm, recovered.Bytes()) || mode == "long" && parts < 2 {
+					t.Error("lossy replay", parts, recovered.Len())
+				}
 			}
 		})
 	}

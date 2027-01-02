@@ -7,43 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net"
-	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Uniseem/say-it/internal/asr"
 	. "github.com/Uniseem/say-it/internal/protocol"
 )
-
-// Intercept only the first upgraded connection to this disposable instance.
-// The same desktop process must recover the complete clip via its next dial.
-func breakFirstStream(l *lane, after time.Duration) (func(), error) {
-	target, _ := url.Parse(l.cl.URL)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	local, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		return nil, e
-	}
-	var first sync.Once
-	type key struct{}
-	server := &http.Server{ConnContext: func(ctx context.Context, conn net.Conn) context.Context { return context.WithValue(ctx, key{}, conn) }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/speech" {
-			first.Do(func() {
-				conn := r.Context().Value(key{}).(net.Conn)
-				time.AfterFunc(after, func() { conn.Close() })
-			})
-		}
-		proxy.ServeHTTP(w, r)
-	})}
-	go server.Serve(local)
-	l.cl.URL = "http://" + local.Addr().String()
-	return func() { l.cl.URL = target.String(); server.Close() }, nil
-}
 
 type conditionSuite struct {
 	lane           *lane
@@ -278,12 +248,7 @@ func (c *conditionSuite) boundaries() error {
 		if !c.only.MatchString(id) {
 			continue
 		}
-		stop, e := breakFirstStream(c.lane, delay)
-		if e != nil {
-			return e
-		}
-		c.run(job{speechCase: speechCase{ID: id, Require: []string{"资料", "电脑", "充电"}}, Live: true}, stitch([][]byte{clips[0], clips[7]}, 750))
-		stop()
+		c.run(job{speechCase: speechCase{ID: id, Require: []string{"资料", "电脑", "充电"}}, Live: true, DropMS: int(delay.Milliseconds())}, stitch([][]byte{clips[0], clips[7]}, 750))
 	}
 	return nil
 }

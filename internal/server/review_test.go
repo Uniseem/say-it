@@ -17,7 +17,7 @@ import (
 type editExample struct{ original, spoken, result string }
 
 func (x editExample) record(id string) Record {
-	return Record{Start: Start{ID: id, Mode: "edit", Selection: x.original}, Raw: x.spoken, Text: x.result, Outcome: "applied"}
+	return Record{Start: Start{ID: id, Mode: "edit", Format: "纯文本", Selection: x.original}, Raw: x.spoken, Text: x.result, Outcome: "applied"}
 }
 
 func neutralEdits() []editExample {
@@ -92,6 +92,7 @@ func TestLiveReviewQueue(t *testing.T) {
 	if e := a.save(v, nil); e != nil {
 		t.Fatal(e)
 	}
+	a.devices["review"] = true
 	a.tokens["review"] = time.Now().Add(time.Hour)
 	srv := httptest.NewServer(a)
 	defer srv.Close()
@@ -103,11 +104,10 @@ func TestLiveReviewQueue(t *testing.T) {
 	edit := editExample{"Git tea 和 Code X", "名字写错了，正确拼写分别是 Gitea 和 Codex。", "Gitea 和 Codex"}
 	entries := neutralEdits()
 	confirm := func(id string, x editExample, outcome string) {
-		a.mu.Lock()
-		a.pending[id] = x.record(id)
-		a.mu.Unlock()
+		rec := x.record(id)
+		rec.Outcome = outcome
 		for range 2 {
-			if e := cl.Call(ctx, "confirm", M{"ID": id, "Outcome": outcome}, nil); e != nil {
+			if e := cl.Call(ctx, "record", rec, nil); e != nil {
 				t.Fatal(e)
 			}
 		}

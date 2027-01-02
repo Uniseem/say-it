@@ -175,7 +175,7 @@ struct Overlay: View {
             item.target = self
         }
         add("打开 Say It", #selector(open))
-        if !model.service.token.isEmpty {
+        if model.ready {
             add(model.active ? "暂停快捷键" : "启用快捷键", #selector(toggle))
             if model.active && !model.last.isEmpty { add("粘贴上次听写", #selector(pasteLast)) }
             add("录音与快捷键", #selector(settings))

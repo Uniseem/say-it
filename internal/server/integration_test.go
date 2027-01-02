@@ -1,18 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"github.com/Uniseem/say-it/internal/asr"
-	"github.com/Uniseem/say-it/internal/client"
 	. "github.com/Uniseem/say-it/internal/protocol"
 	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -49,62 +49,22 @@ func TestLiveSession(t *testing.T) {
 		t.Fatal(e)
 	}
 	a.tokens["test"] = time.Now().Add(time.Minute * 3)
-	var interrupt atomic.Bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/speech" && interrupt.Swap(false) {
-			sub, stop := context.WithTimeout(r.Context(), 1600*time.Millisecond)
-			defer stop()
-			r = r.WithContext(sub)
-		}
-		a.ServeHTTP(w, r)
-	}))
+	a.devices["test"] = true
+	ts := httptest.NewServer(a)
 	defer ts.Close()
-	cl := client.Client{URL: ts.URL, Token: "test"}
-	p, e := client.Load("../../.runtime/models", "zh-Hans")
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer p.Close()
 	pcm := synthesize(t, ctx, key, "明天下午三点开会，哦不对，改成四点。")
-	for _, drop := range []bool{false, true} {
-		interrupt.Store(drop)
-		s := Start{ID: uuid.NewString(), Mode: "dictate", Style: "自然", Format: "纯文本"}
-		ch := make(chan []byte, 100)
-		go func() {
-			defer close(ch)
-			for i := 0; i < len(pcm); i += 3200 {
-				ch <- pcm[i:min(i+3200, len(pcm))]
-				time.Sleep(100 * time.Millisecond)
-			}
-		}()
-		var local, raw, final string
-		var recovered bool
-		start := time.Now()
-		cl.Record(ctx, s, ch, nil, nil, p, func(ev Event) {
-			switch ev.Kind {
-			case "local":
-				if ev.Text != "" && local == "" {
-					t.Log("first local", time.Since(start))
-				}
-				local = ev.Text
-			case "editing":
-				raw = ev.Text
-			case "result":
-				final = ev.Text
-			case "recovering":
-				recovered = true
-			case "error", "empty":
-				t.Error(ev.Text)
-			}
-		})
-		t.Log("file recovery", recovered, "local", local, "ASR", raw, "LLM", final, time.Since(start))
-		if e := ctx.Err(); e != nil || recovered != drop || !strings.Contains(local, "开会") || !strings.Contains(raw, "开会") || !strings.Contains(final, "开会") {
-			t.Fatal("unexpected transcript", e)
+	for _, drop := range []int{0, 1600} {
+		cmd := exec.CommandContext(ctx, "../../build/Say It.app/Contents/MacOS/sayit", "--replay-stdin")
+		request := Replay{URL: ts.URL, Token: "test", Language: "zh-Hans", Start: Start{ID: uuid.NewString(), Mode: "dictate", Style: "自然", Format: "纯文本"}, PCM: pcm, Realtime: true, DropMS: drop}
+		b, _ := json.Marshal(request)
+		cmd.Stdin = bytes.NewReader(append(b, 10))
+		out, e := cmd.Output()
+		var r ReplayResult
+		if e != nil || json.Unmarshal(out, &r) != nil || r.Status != "result" || r.Raw == "" || r.Local == "" || r.Recovered != (drop > 0) || !strings.ContainsAny(r.Text, "4四") || strings.ContainsAny(r.Text, "3三") {
+			t.Fatalf("desktop replay failed: %v %s", e, r.Status)
 		}
-		cl.End(s.ID, "applied")
 	}
 }
-
 func synthesize(t *testing.T, ctx context.Context, key, phrase string) []byte {
 	t.Helper()
 	input, _ := json.Marshal(M{"model": "qwen3-tts-flash", "input": M{"voice": "Cherry", "language_type": "Chinese", "text": phrase}})

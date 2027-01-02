@@ -1,12 +1,12 @@
 # Desktop dictation and voice editing
 
-English · [简体中文](../zh/design/dictation.md)
+English  [简体中文](../zh/design/dictation.md)
 
-Say It is an open-source, self-hosted dictation project for macOS and Windows. This document describes intended behavior. The desktop client captures speech and previews text. The owner connects Qwen-Audio-4, the only supported cloud ASR family, and one language model (LLM) on the [single-user server](server.md). Say It requires no vendor-operated account or subscription.
+Both desktops connect directly to Qwen-Audio-4 and the configured LLM. The optional [single-user server](server.md) syncs the two model profiles, settings and text records.
 
 ## From shortcut to insertion
 
-First-run setup explains microphone access, shortcut and insertion permissions, and how the server uses selected text for editing, history and batch review. Let the user choose a trigger mode, demonstrate it, capture a binding, flag detectable conflicts and run a trial through insertion.
+First-run setup explains microphone access, shortcut and insertion permissions, and how the application uses selected text for editing, history and batch review. Let the user choose a trigger mode, demonstrate it, capture a binding, flag detectable conflicts and run a trial through insertion.
 
 | Mode | Single key | Two-key chord |
 | --- | --- | --- |
@@ -56,14 +56,14 @@ Keep the transcript in one place. Use the footer for the current status and the 
 Keep the complete TinyASR transcript in memory even when the overlay displays newer cloud text. In ordinary dictation, once recording has stopped, reveal **Insert local text** if the server stalls or fails and local text exists. Start testing with **3 seconds without progress**. Only a mouse click on that button selects it. No timer, shortcut or failure may choose it automatically. Edit mode never pastes a spoken editing command over the original selection.
 
 1. Let the first accepted terminal action win. A local click immediately invalidates all cloud output for that operation. Stop upload, file recovery, retries and queued work. Ignore late packets and disable the button if cloud insertion already won.
-2. Send a cancellation for the operation ID. The server cancels every active ASR stream, file request and LLM generation for that operation, interrupts local workers and closes upstream connections. Use the provider's abort API when available. On disconnection, cancel server work on loss of the client lease and resend pending cancellation on reconnect. Provider-side termination cannot be guaranteed without acknowledgement.
+2. Cancel the active provider requests and local workers. Ignore late results. Provider-side termination requires provider acknowledgement.
 3. Without waiting for remote confirmation, verify the original dictation target and paste the **local text once**. If the target is uncertain, offer Copy. Release buffers and unblock the next recording. Never replace this result later, retain it as a cloud transcript or count it as an edit.
 
 ## One shortcut, two modes
 
 After the sensitive-field check, inspect the selection while buffering initial speech locally. Do not upload until the mode and selection length checks pass. Both hold and toggle use the same rule. Lock the mode for this recording. Local TinyASR and server ASR use default recognition from audio alone. Never supply prompts, dictionary entries, hotwords or selected text to either recognizer.
 
-The server chooses the LLM instructions by mode. Every request in both modes includes **all enabled entries** from the recording’s pinned [personal dictionary](vocabulary.md), including short segment updates, final edits and retries. Only the LLM uses the dictionary for spelling guidance.
+The desktop chooses the LLM instructions by mode. Every request in both modes includes **all enabled entries** from the recording’s pinned [personal dictionary](vocabulary.md), including short segment updates, final edits and retries. Only the LLM uses the dictionary for spelling guidance.
 
 | Selection at activation | Mode | Meaning of speech | Destination |
 | --- | --- | --- | --- |
@@ -77,7 +77,7 @@ If a control reports a selection but cannot expose its text, explain the limitat
 Limit selected input to **2,000 characters**. Count user-perceived characters (Unicode grapheme clusters), including whitespace. Enforce the limit on client and server. If exceeded, discard the tentative audio buffer, keep the selection untouched and ask the user to select a shorter passage. Never truncate or upload the oversized selection. The limit applies to the selected source, not to dictation length or translation output.
 
 1. Capture only the selected text and keep a temporary local reference to the target control and range. Show **Editing**, a preview of the selection and the spoken instruction in the overlay.
-2. Send the full selected text to the self-hosted server as `selected_text` with the edit session ID. Stream audio separately. The server waits for the selection and the transcribed instruction before calling the editing LLM. Preview its response in the overlay. The final edit must reflect the entire instruction, including late corrections.
+2. Send the selection directly to the LLM with the complete spoken instruction once ASR finishes. Preview the replacement in the overlay.
 3. Verify that the target is editable and the original control, range and text still match. Replace only that selection automatically, without a confirmation dialog. If verification fails, focus changes or the field is read-only, keep the result in the overlay with **Copy**. Never redirect the edit to another field.
 4. On cancellation, empty speech, an incomplete response or a failed request, preserve the original text. Never substitute a local transcript or the spoken command for a failed edit. A retry must recheck the original target.
 
@@ -93,7 +93,7 @@ The desktop sends the exact selection at activation, preserving whitespace and l
 }
 ```
 
-The server joins the selection and the ASR stream by authenticated connection and session ID. It supplies `selected_text`, the transcribed command in `asr_text`, the editing instructions, writing settings and all enabled dictionary entries to the configured LLM. The model returns the replacement in `llm_text`. Every retry uses the original selection. If the selection is missing or cannot be bound to this session, keep the original text intact and report the error. Never fall back to dictating the command.
+The client sends `selected_text`, `spoken_instruction`, writing settings and all enabled terms. Preserve the original selection on retry. If the selection changes, offer Copy.
 
 In `dictate` mode the client omits `selected_text`. Neither ASR stage gets the selection. Selection bounds, control identifiers and surrounding text stay out of the upload.
 
@@ -147,8 +147,8 @@ flowchart LR
     G --> H{Mode at activation}
     H -->|Dictate| N[Polish spoken text]
     H -->|Edit| O[Edit selected text]
-    P[Desktop selection] -->|Edit sessions only| R[Self-hosted server]
-    R -->|Selected text| O
+    P[Desktop selection] -->|Edit only| O
+    J -->|After insertion or copy fallback| R[Optional text history]
     Q[All enabled dictionary entries] --> I[LLM]
     N --> I
     O --> I
@@ -162,9 +162,9 @@ flowchart LR
     L -->|Failed or uncertain| M
 ```
 
-Start local preview with capture and stream audio in parallel as soon as the mode and selection checks pass. Forward ASR and LLM deltas to the overlay as they arrive whenever the endpoint supports streaming. If the stream fails, use [file recovery](server.md) through the same Alibaba Cloud connection settings. Keep transmission, recognition and editing boundaries independent.
+Start preview and stream directly once the mode is known. Send provider updates to the overlay. See [recovery](server.md).
 
-- **Transport.** Send the buffered opening first. Number chunks within a session. The server deduplicates retries and acknowledges the highest contiguous sequence received. Acknowledgements clear pending queue entries only. Retain the entire recording in desktop memory, including all acknowledged audio and finalized sentences.
+- **Transport.** Send the buffered opening first, then stream PCM in order. Keep the full recording in desktop memory for recovery.
 - **Recognition.** Start with `qwen-audio-4-asr-streaming`. Absorb short jitter while the task remains healthy. After a streaming failure keep recording locally, then automatically submit the entire recording to `qwen-audio-4-asr` at stop. Replace the streaming draft in full. Never concatenate both transcripts.
 - **Dictation.** Send a stable, complete thought to the LLM as soon as it is available. There is no minimum recording duration. Prefer semantic boundaries, then pauses, then a length limit. Timers only regulate request frequency and maximum wait. A pause can close a segment without ending the recording. Flush any remaining text at stop.
 
@@ -180,7 +180,9 @@ Apply the recovery options below to dictation. In edit mode, reconnect and retry
 
 ## Full context and incremental dictation
 
-In dictation mode, give each speech segment a stable ID and track revisions when ASR changes the text. Every LLM request includes the entire session transcript so far, prior edited segments, the explicit range to edit and the [active writing settings](writing-preferences.md). Mark unfinished speech as context only. Provide the [personal dictionary](vocabulary.md) separately from the untouched ASR text.
+In dictation mode, give each speech segment a stable ID and track revisions when ASR changes the text. Every LLM request includes the entire session transcript so far, the explicit range to edit and the [active writing settings](writing-preferences.md). Mark unfinished speech as context only. Provide the [personal dictionary](vocabulary.md) separately from the untouched ASR text.
+
+Ordinary continuations include the prior draft. When both parts contain numbers and the new speech signals a correction, the desktop omits the prior draft and requests a complete rewrite in the same call. This also applies when the previous part ends with a correction cue and the new value follows a pause. The request identifies the new speech within the full transcript. The model decides whether the values describe the same fact and preserves the reason and independent comparisons. Subsequent segments build on the revised draft.
 
 For example, if segments 1 and 2 have been edited, 3 is stable and 4 is still forming, send all four and request edits to 3 only. Stream changes by segment ID. An independently applicable operation can cover a short phrase. Preview it as soon as the operation is complete, without waiting for the sentence or request to finish.
 
@@ -204,7 +206,7 @@ Keep separate local, ASR and edited text per segment. Track its ID, ASR revision
 
 ## Privacy and text history
 
-The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. The self-hosted server passes the passage to the configured editing LLM, which may be an external provider. Verify the selection locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents for analysis or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
+The LLM receives the current transcript, the full enabled dictionary and writing settings. Edit mode also uses the specific text selected when the user triggers the shortcut. The desktop passes the passage to the configured editing LLM, which may be an external provider. Verify the selection locally before replacement. Never monitor selections in the background. Do not collect application identity, window titles, surrounding text, screenshots, clipboard contents for analysis or unrelated keystrokes. Keep control and range references local and discard them when the session ends.
 
 - **Memory only.** Keep audio, upload retries and local previews out of persistent storage on client and server, including temporary files, request logs and durable queues. Release the entire recording on confirmed complete ASR, local insertion, cancellation or abandonment. A process exit loses the recording. External providers receive the data needed for their stage. Their retention policies are separate from Say It's.
 - **Text history.** Store session ID, completion time, duration, mode, raw ASR text, final LLM text, effective settings and application outcome. Distinguish a generated result from a successfully applied edit. Keep failed or incomplete results out of learning.

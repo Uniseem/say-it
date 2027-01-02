@@ -2,6 +2,7 @@ import AppKit
 
 private struct Request: Decodable {
     var URL: String, Token: String, Start: Start, Language: String, PCM: Data
+    var MockProvider: Bool?, DropMS: Int?
     var Realtime: Bool, PreviewOnly: Bool, CancelMS: Int, SwitchMS: Int, NextStyle: String, NextFormat: String
 }
 private struct ReplayResult: Encodable {
@@ -35,7 +36,9 @@ private struct ReplayResult: Encodable {
         !request.Token.isEmpty
     else { throw ServiceError.message("Replay requires an isolated local session") }
     let client = Service(address: request.URL, token: request.Token)
-    let app = Speech(client, request.Start)
+    let profile: DeviceSync = try await client.read("device")
+    let settings: Settings = try await client.read("settings")
+    let app = Speech(client, request.Start, settings, profile.Models, loopback:request.MockProvider == true ? request.URL:nil)
     app.event = { e in
         switch e.Kind {
         case "local":
@@ -79,6 +82,7 @@ private struct ReplayResult: Encodable {
             app.change(request.NextStyle, request.NextFormat)
         }
         app.append(data.subdata(in: i..<end))
+        if let drop=request.DropMS, drop>0 && end>=drop*32 && i<drop*32 {app.lost()}
         await Task.yield()
     }
     if output.Status.isEmpty { app.stop() }
@@ -91,7 +95,6 @@ private struct ReplayResult: Encodable {
         output.Status = "error"
         output.Error = "Replay timeout"
     }
-    if output.Status != "result" { await client.finish(request.Start.ID, "cancel") }
     output.Elapsed = elapsed()
     return output
 }

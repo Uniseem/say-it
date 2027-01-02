@@ -145,3 +145,4 @@ API void destroyTray(){
     RemoveWindowSubclass(owner,WindowProc,1);
     selected.Reset();original.Reset();automation.Reset();
 }
+#include "../Recognition.h"

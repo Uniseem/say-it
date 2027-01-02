@@ -13,7 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
+
 	"strconv"
 	"strings"
 	"sync"
@@ -25,9 +25,9 @@ type API struct {
 	*store
 	mu          sync.Mutex
 	tokens      map[string]time.Time
-	pending     map[string]Record
-	active      map[string]context.CancelFunc
-	snapshots   map[string]Settings
+	devices     map[string]bool
+	compress    func(context.Context, models, []Term) ([]Term, error)
+	compressing bool
 	failures    []time.Time
 	agentStatus string
 	handler     http.Handler
@@ -39,7 +39,7 @@ func New(dir string, assets http.Handler) (*API, error) {
 	if e != nil {
 		return nil, e
 	}
-	a := &API{wake: make(chan struct{}, 1), store: db, tokens: map[string]time.Time{}, pending: map[string]Record{}, active: map[string]context.CancelFunc{}, snapshots: map[string]Settings{}, handler: assets}
+	a := &API{wake: make(chan struct{}, 1), store: db, tokens: map[string]time.Time{}, devices: map[string]bool{}, compress: compressDictionary, handler: assets}
 	return a, nil
 }
 func (a *API) Close()                             { a.db.Close() }
@@ -49,6 +49,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Password string
 		Setup    bool
+		Desktop  bool
 	}
 	if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&b) != nil || len(b.Password) < 1 || len(b.Password) > 72 {
 		fail(w, 400, "请输入密码")
@@ -82,6 +83,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	rand.Read(token)
 	s := hex.EncodeToString(token)
 	a.tokens[s] = now.Add(30 * 24 * time.Hour)
+	a.devices[s] = b.Desktop
 	write(w, 200, M{"token": s})
 }
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -125,11 +127,6 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "请重新登录")
 		return
 	}
-	if op == "speech" {
-		unlock()
-		a.speech(w, r)
-		return
-	}
 	var err error
 	var data any = M{"ok": true}
 	load := func(v any) bool {
@@ -142,8 +139,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + op {
 	case "POST logout":
 		delete(a.tokens, token)
+		delete(a.devices, token)
 	case "POST revoke":
 		a.tokens = map[string]time.Time{token: a.tokens[token]}
+		a.devices = map[string]bool{token: a.devices[token]}
 	case "POST password":
 		var v struct{ Current, Password string }
 		var hash string
@@ -159,6 +158,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			err = a.set("password", string(h))
 			a.tokens = map[string]time.Time{}
+			clear(a.devices)
 		}
 	case "GET settings":
 		data = a.settings()
@@ -193,8 +193,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if v.LLMKey == "" && v.Base == old.Base {
 			v.LLMKey = old.LLMKey
 		}
-		u, e := url.Parse(v.Base)
-		if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && u.Scheme != "http" || !regexp.MustCompile("^[A-Za-z0-9-]{0,64}$").MatchString(v.Workspace) || (v.Region != "cn-beijing" && v.Region != "ap-southeast-1") || v.Model == "" || v.ASRKey == "" {
+		if !validModels(v) || v.ASRKey == "" {
 			fail(w, 400, "请核对百炼密钥、地域、工作空间和 LLM 地址")
 			return
 		}
@@ -254,27 +253,41 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var text string
 		text, err = rewrite(r.Context(), cfg, settings, rec.Start, rec.Raw, "", "", func(string, string) {})
 		data = M{"Text": text}
-	case "POST cancel", "POST confirm":
-		var v struct{ ID, Outcome string }
-		if !load(&v) {
+	case "GET device", "POST device":
+		if !a.devices[token] {
+			fail(w, 403, "请从桌面端重新登录")
 			return
 		}
-		if op == "cancel" {
-			if stop := a.active[v.ID]; stop != nil {
-				stop()
-			}
-		} else if rec, ok := a.pending[v.ID]; ok {
-			if v.Outcome != "applied" && v.Outcome != "copy" {
-				fail(w, 400, "Invalid outcome")
-				return
-			}
-			err = a.record(recWithOutcome(rec, v.Outcome))
-			if err == nil && v.Outcome == "applied" && rec.Mode == "edit" {
-				a.wakeReview()
-			}
+		var incoming deviceSync
+		if r.Method == "POST" && !load(&incoming) {
+			return
 		}
-		delete(a.pending, v.ID)
-		delete(a.snapshots, v.ID)
+		data, err = a.syncDevice(r.Context(), token, incoming)
+		if errors.Is(err, conflict) {
+			fail(w, 409, "云端配置已变更，请重新连接")
+			return
+		}
+		if errors.Is(err, compressionFailed) {
+			fail(w, 503, "云端词典压缩未完成。两端词典均已保留，请检查 Codex CLI 和模型后重试。")
+			return
+		}
+	case "POST record":
+		if !a.devices[token] {
+			fail(w, 403, "请从桌面端重新登录")
+			return
+		}
+		var record Record
+		if !load(&record) {
+			return
+		}
+		if record.Validate() != nil || record.Duration < 0 || record.Duration > 300000 || record.Raw == "" || record.Text == "" || len(record.Raw) > 128<<10 || len(record.Text) > 512<<10 || (record.Outcome != "copy" && record.Outcome != "applied") {
+			fail(w, 400, "无效的转录记录")
+			return
+		}
+		err = a.record(record)
+		if err == nil && record.Outcome == "applied" && record.Mode == "edit" {
+			a.wakeReview()
+		}
 	default:
 		fail(w, 404, "Unknown API")
 		return
@@ -285,7 +298,6 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 200, data)
 }
-func recWithOutcome(r Record, o string) Record { r.Outcome = o; return r }
 
 // Use a generic public error instead of exposing upstream credentials or private text.
 func publicError(err error) string {

@@ -1,721 +1,532 @@
-// Copyright (c) Meta Platforms, Inc. and affiliates.
-
-"use client";
-
-import { useState, useEffect, useRef, type CSSProperties } from "react";
+import { Activity, useEffect, useState, useRef } from "react";
+import { api, leave, errorMessage, type Entry, type Model } from "./api";
 import {
-  api,
-  stamp,
-  choices,
-  presets,
-  type Settings,
-  type Model,
-  type Entry,
-} from "./api";
-import { TextArea } from "@astryxdesign/core/TextArea";
-import { Banner } from "@astryxdesign/core/Banner";
-import {
-  AdjustmentsHorizontalIcon,
-  BookOpenIcon,
-  ClockIcon,
-  MicrophoneIcon,
-  LockClosedIcon,
-  ArrowLeftIcon,
-  ChevronRightIcon,
-} from "@heroicons/react/24/outline";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import {
-  VStack,
-  HStack,
-  Layout,
-  LayoutContent,
-  LayoutPanel,
-} from "@astryxdesign/core/Layout";
-import { List, ListItem } from "@astryxdesign/core/List";
-import { Text, Heading } from "@astryxdesign/core/Text";
-import { Button } from "@astryxdesign/core/Button";
-import { Selector } from "@astryxdesign/core/Selector";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { Switch } from "@astryxdesign/core/Switch";
-import { Divider } from "@astryxdesign/core/Divider";
-import { Icon } from "@astryxdesign/core/Icon";
-const fillViewport: CSSProperties = {
-  minHeight: "100dvh",
-};
-const sideNavPadding: CSSProperties = {
-  paddingBlock: "var(--spacing-4)",
-  paddingInline: "var(--spacing-3)",
-};
-const sideNavHeading: CSSProperties = {
-  marginInline: "var(--spacing-4)",
-};
+  Button,
+  ErrorText,
+  Icon,
+  Loading,
+  Modal,
+  Search,
+  useNotice,
+} from "./ui";
+import { useSettings } from "./useSettings";
+import Models, { type Checks } from "./Models";
+import Preferences from "./Preferences";
+import Dictionary from "./Dictionary";
+import History from "./History";
+import Security from "./Security";
+import Overview from "./Overview";
 
 const nav = [
-  { label: "模型连接", icon: MicrophoneIcon },
-  { label: "写作偏好", icon: AdjustmentsHorizontalIcon },
-  { label: "个人词典", icon: BookOpenIcon },
-  { label: "转录记录", icon: ClockIcon },
-  { label: "安全与存储", icon: LockClosedIcon },
+  "工作台",
+  "转录记录",
+  "个人词典",
+  "模型连接",
+  "写作偏好",
+  "安全与存储",
 ];
-const languages = [
-  { value: "zh-Hans", label: "中文简体 · 中英混排" },
-  { value: "zh-Hant", label: "中文繁體" },
-  { value: "en", label: "English" },
-  { value: "ru", label: "Русский" },
-  { value: "uk", label: "Українська" },
+const icons = [
+  "ChartPieSlice",
+  "ClockCounterClockwise",
+  "FolderNotch",
+  "Broadcast",
+  "Notebook",
+  "Gear",
 ];
-function leave() {
-  sessionStorage.removeItem("token");
-  location.reload();
+function shortcuts(key: string, fallback: number[]) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (Array.isArray(value))
+      return value.filter((i) => Number.isInteger(i) && nav[i]);
+  } catch {}
+  return fallback;
 }
-function note(t: string) {
-  return (
-    <Text type="body" color="secondary" size="sm">
-      {t}
-    </Text>
-  );
+function relativeTime(t: number) {
+  const mins = Math.floor((Date.now() - t) / 60000);
+  if (mins < 1) return "刚刚";
+  if (mins < 60) return mins + " 分钟前";
+  if (mins < 1440) return Math.floor(mins / 60) + " 小时前";
+  return new Date(t).toLocaleDateString("zh-CN");
 }
 export default function App() {
-  const narrow = useMediaQuery("(max-width: 48rem)");
-  const [menu, setMenu] = useState(true);
-  const [page, setPage] = useState(0);
-  const [error, setError] = useState(""),
-    [message, setMessage] = useState("");
-  const [settings, setSettings] = useState<Settings>();
-  const [config, setConfig] = useState<Model>();
-  const [versions, setVersions] = useState<Settings[]>([]),
-    [history, setHistory] = useState<Entry[]>([]);
-  const [dirty, setDirty] = useState(false),
-    [saving, setSaving] = useState(false);
-  const [name, setName] = useState(""),
-    [instruction, setInstruction] = useState("");
-  const [word, setWord] = useState(""),
-    [filter, setFilter] = useState("");
-  const [style, setStyle] = useState("自然"),
-    [format, setFormat] = useState("纯文本");
-  const [current, setCurrent] = useState(""),
-    [password, setPassword] = useState("");
-  const [redo, setRedo] = useState<Record<string, string>>({});
-  const own = useRef(0);
-  const report = (e: unknown) => {
-    setError((e as Error).message);
-    setMessage("");
-  };
-  async function run(fn: () => Promise<void>) {
-    setError("");
-    setMessage("");
+  const { settings, change, dirty, error, reload, retry } = useSettings();
+  const [page, setPage] = useState(0),
+    [selected, select] = useState("");
+  const [models, setModels] = useState<Model>(),
+    [modelError, setModelError] = useState("");
+  const [checks, setChecks] = useState<Checks>();
+  const [rows, setRows] = useState<Entry[]>([]),
+    [loading, setLoading] = useState(true),
+    [historyError, setHistoryError] = useState("");
+  const [left, setLeft] = useState(
+      () => matchMedia("(min-width: 900px)").matches,
+    ),
+    [right, setRight] = useState(
+      () => matchMedia("(min-width: 1200px)").matches,
+    );
+  const [dark, setDark] = useState(() =>
+    localStorage.theme
+      ? localStorage.theme === "dark"
+      : matchMedia("(prefers-color-scheme:dark)").matches,
+  );
+  const [favorites, setFavorites] = useState(() =>
+      shortcuts("favorites", [1, 3]),
+    ),
+    [recent, setRecent] = useState(() => shortcuts("recent", []));
+  const [recents, setRecents] = useState(false),
+    [search, setSearch] = useState(false),
+    [query, setQuery] = useState("");
+  const notice = useNotice(),
+    content = useRef<HTMLElement>(null),
+    req = useRef(0),
+    retention = useRef(0);
+  async function loadHistory() {
+    const id = ++req.current;
+    setLoading(true);
+    setHistoryError("");
     try {
-      await fn();
+      const data = await api<Entry[]>("history");
+      if (id === req.current) setRows(data ?? []);
     } catch (e) {
-      report(e);
+      if (id === req.current) setHistoryError(errorMessage(e));
+    } finally {
+      if (id === req.current) setLoading(false);
     }
   }
-  async function models() {
-    setConfig({ ...(await api<Model>("models")), LLMKey: "", ASRKey: "" });
-  }
-  async function reload() {
-    const s = await api<Settings>("settings");
-    own.current = s.Rev;
-    setSettings(s);
-    setDirty(false);
-    setError("");
-  }
-  async function loadHistory() {
-    setHistory(await api<Entry[]>("history"));
-  }
-  async function loadVersions() {
-    setVersions(await api<Settings[]>("versions"));
+  async function loadModels(first = false) {
+    try {
+      const result = await api<Model>("models");
+      setModels({ ...result, ASRKey: "", LLMKey: "" });
+      setModelError("");
+      if (first && !result.HasASR) setPage(3);
+    } catch (e) {
+      setModelError(errorMessage(e));
+    }
   }
   useEffect(() => {
-    run(async () => {
-      await Promise.all([models(), reload()]);
-    });
+    void loadModels(true);
+    const keyboard = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeNav();
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "k" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        e.preventDefault();
+        setSearch(true);
+      }
+    };
+    const resize = () => {
+      setLeft(innerWidth >= 900);
+      setRight(innerWidth >= 1200);
+    };
+    const focus = () => {
+      void loadHistory();
+      void loadModels();
+    };
+    const timer = setInterval(() => {
+      if (!document.hidden) void loadModels();
+    }, 30000);
+    window.addEventListener("keydown", keyboard);
+    window.addEventListener("resize", resize);
+    window.addEventListener("focus", focus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("keydown", keyboard);
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("focus", focus);
+    };
   }, []);
   useEffect(() => {
-    if (page === 3) run(loadHistory);
-    if (page === 1) run(loadVersions);
-  }, [page]);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, [dark]);
   useEffect(() => {
-    if (dirty || saving) return;
-    let live = true;
-    const id = setInterval(async () => {
-      try {
-        const fresh = await api<Settings>("settings");
-        if (live && fresh.Rev > own.current) {
-          setSettings(fresh);
-          own.current = fresh.Rev;
-        }
-      } catch (e) {
-        if (live) report(e);
-      }
-    }, 5000);
-    return () => {
-      live = false;
-      clearInterval(id);
-    };
-  }, [dirty, saving]);
-  function change(patch: Partial<Settings>) {
-    setSettings((s) => (s ? { ...s, ...patch } : s));
-    setDirty(true);
-    setMessage("");
-    setError("");
+    document.title = nav[page] + " | Say It";
+    content.current?.scrollTo(0, 0);
+  }, [page, selected]);
+  useEffect(() => {
+    if (settings && !dirty && settings.Retention !== retention.current) {
+      retention.current = settings.Retention;
+      void loadHistory();
+    }
+  }, [settings?.Retention, dirty]);
+  function closeNav() {
+    if (innerWidth < 900) setLeft(false);
+    if (innerWidth < 1200) setRight(false);
   }
-  useEffect(() => {
-    if (!dirty || !settings || saving || error) return;
-    const id = setTimeout(async () => {
-      setSaving(true);
-      try {
-        const res = await api<Settings>("settings", {
-          ...settings,
-          Device: "Web",
-        });
-        own.current = res.Rev;
-        setSettings((s) => {
-          if (s === settings) {
-            setDirty(false);
-            return res;
-          }
-          return s ? { ...s, Rev: res.Rev } : s;
-        });
-        if (page === 1) await loadVersions();
-      } catch (e) {
-        report(e);
-      } finally {
-        setSaving(false);
-      }
-    }, 500);
-    return () => clearTimeout(id);
-  }, [dirty, settings, saving, error, page]);
-  const side = (
-    <VStack gap={4} style={sideNavPadding}>
-      <Heading level={2} accessibilityLevel={1} style={sideNavHeading}>
+  function go(i: number, id = "") {
+    if (i === 0 || i === 1) void loadHistory();
+    select(id);
+    setPage(i);
+    setSearch(false);
+    setQuery("");
+    closeNav();
+    const next = [i, ...recent.filter((x) => x !== i)].slice(0, 4);
+    setRecent(next);
+    localStorage.recent = JSON.stringify(next);
+  }
+  async function logout() {
+    try {
+      await api("logout", {});
+      leave();
+    } catch (e) {
+      notice(errorMessage(e));
+    }
+  }
+  function toggleStar() {
+    const next = favorites.includes(page)
+      ? favorites.filter((x) => x !== page)
+      : [...favorites, page];
+    setFavorites(next);
+    localStorage.favorites = JSON.stringify(next);
+  }
+  const header = (i: number) => (
+    <button
+      key={i}
+      className="nav-item"
+      aria-current={page === i ? "page" : undefined}
+      onClick={() => go(i)}
+    >
+      <Icon name={icons[i]} />
+      {nav[i]}
+    </button>
+  );
+  const navigation = (
+    <>
+      <div className="brand">
+        <img src="./snow/AvatarByewind.png" alt="" width="24" height="24" />
         Say It
-      </Heading>
-      <List density="spacious">
-        {nav.map((n, i) => (
-          <ListItem
-            key={n.label}
-            label={n.label}
-            startContent={<Icon icon={n.icon} />}
-            endContent={
-              narrow ? <Icon icon={ChevronRightIcon} size="sm" /> : undefined
-            }
-            isSelected={!narrow && page === i}
-            onClick={() => {
-              setPage(i);
-              setMenu(false);
-              setMessage("");
-              if (!dirty) setError("");
-            }}
-          />
+      </div>
+      <div className="quick">
+        <div className="tabs">
+          <button aria-pressed={!recents} onClick={() => setRecents(false)}>
+            收藏
+          </button>
+          <button aria-pressed={recents} onClick={() => setRecents(true)}>
+            最近
+          </button>
+        </div>
+        {(recents ? recent : favorites).map((i) => (
+          <button key={i} className="pin" onClick={() => go(i)}>
+            <Icon name="Dot" size={16} />
+            {nav[i]}
+          </button>
         ))}
-      </List>
-      <Divider />
-      <List density="spacious">
-        <ListItem
-          label="退出登录"
-          onClick={() =>
-            run(async () => {
-              await api("logout", {});
-              leave();
-            })
-          }
-        />
-      </List>
-    </VStack>
+        {!(recents ? recent : favorites).length && (
+          <small>{recents ? "暂无最近访问" : "点击星标添加收藏"}</small>
+        )}
+      </div>
+      <div className="nav-group">
+        <p>语音输入</p>
+        {[0, 1, 2].map(header)}
+      </div>
+      <div className="nav-group">
+        <p>服务设置</p>
+        {[3, 4, 5].map(header)}
+        <button className="nav-item" disabled={dirty} onClick={logout}>
+          <Icon name="User" />
+          退出登录
+        </button>
+      </div>
+    </>
   );
-  if (narrow && menu)
-    return (
-      <Layout
-        height="fill"
-        style={fillViewport}
-        content={<LayoutContent padding={2}>{side}</LayoutContent>}
-      />
-    );
-  function field(
-    label: string,
-    key: "Base" | "LLMKey" | "Model" | "Workspace" | "ASRKey",
-  ) {
-    if (!config) return null;
-    const secret = key.endsWith("Key");
-    const exists = key === "ASRKey" ? config.HasASR : config.HasLLM;
-    return (
-      <TextInput
-        label={label}
-        type={secret ? "password" : "text"}
-        value={config[key]}
-        placeholder={secret && exists ? "已保存，留空沿用" : undefined}
-        onChange={(v) => setConfig({ ...config, [key]: v })}
-      />
-    );
+  const sideInfo = [
+    [
+      "Broadcast1",
+      "实时识别",
+      models?.HasASR ? "Qwen-Audio-4-ASR" : "待配置",
+      checks?.Realtime,
+    ],
+    [
+      "FolderNotch1",
+      "文件识别",
+      models?.HasASR ? "已配置断流恢复" : "待配置",
+      checks?.File,
+    ],
+    ["ChatsTeardrop", "文字整理", models?.Model || "待配置", checks?.LLM],
+    [
+      "Notebook1",
+      "词典复核",
+      models?.Agent?.replace(/\s*\u00b7\s*/g, " ") || "等待复核",
+      undefined,
+    ],
+  ] as const;
+  const sync =
+    settings && [2, 4, 5].includes(page) && !error ? (
+      <small
+        title={
+          settings.Updated
+            ? new Date(settings.Updated).toLocaleString() +
+              " " +
+              settings.Device
+            : undefined
+        }
+      >
+        {dirty
+          ? "正在同步"
+          : settings.Rev
+            ? "已同步 v" + settings.Rev
+            : "自动同步"}
+      </small>
+    ) : null;
+  const info = (
+    <>
+      <section>
+        <h2>服务状态</h2>
+        {sideInfo.map(([icon, label, detail, ok], i) => (
+          <button
+            key={label}
+            onClick={() => go(i === 3 ? 2 : 3)}
+            className="info-row"
+          >
+            <span className="tile">
+              <Icon name={icon} size={16} />
+            </span>
+            <span>
+              {label}
+              <small className={ok === false ? "error" : ""}>
+                {ok === undefined ? detail : ok ? "测试正常" : "测试失败"}
+              </small>
+            </span>
+          </button>
+        ))}
+      </section>
+      <section>
+        <h2>最近转录</h2>
+        {rows.slice(0, 5).map((row) => (
+          <button
+            key={row.ID}
+            className="info-row event"
+            onClick={() => go(1, row.ID)}
+          >
+            <Icon
+              name={row.Mode === "edit" ? "ChatsTeardrop1" : "Notebook2"}
+              size={24}
+            />
+            <span className="clip">
+              {row.Text || row.Raw}
+              <small>{relativeTime(row.Created)}</small>
+            </span>
+          </button>
+        ))}
+        {!rows.length && (
+          <small>
+            {historyError || (loading ? "正在加载…" : "还没有转录记录")}
+          </small>
+        )}
+      </section>
+      <section>
+        <h2>个人词典</h2>
+        {settings?.Terms.slice(0, 6).map((t) => (
+          <button key={t.Word} className="word clip" onClick={() => go(2)}>
+            {t.Word}
+          </button>
+        ))}
+        {!settings?.Terms.length && (
+          <button className="word subtle" onClick={() => go(2)}>
+            添加词条
+          </button>
+        )}
+      </section>
+    </>
+  );
+  const match = (s: string) =>
+    s.toLowerCase().includes(query.trim().toLowerCase());
+  const results = nav
+    .map((name, i) => ({ name, open: () => go(i) }))
+    .filter((x) => match(x.name));
+  if (query.trim()) {
+    if (settings?.Terms.some((t) => match(t.Word)))
+      results.push({ name: "个人词典中的匹配词条", open: () => go(2) });
+    for (const r of rows
+      .filter((x) => match([x.Raw, x.Text, x.Selection].join(" ")))
+      .slice(0, 6))
+      results.push({ name: r.Text || r.Raw, open: () => go(1, r.ID) });
   }
-  const s = settings,
-    c = config;
-  const entries = history.filter((x) =>
-    [x.Text, x.Raw, x.Selection]
-      .join(" ")
-      .toLowerCase()
-      .includes(filter.toLowerCase()),
-  );
   return (
-    <Layout
-      height="fill"
-      contentWidth={1200}
-      style={fillViewport}
-      start={
-        narrow ? undefined : (
-          <LayoutPanel hasDivider padding={0}>
-            {side}
-          </LayoutPanel>
-        )
-      }
-      content={
-        <LayoutContent role="main" padding={4}>
-          <VStack gap={6} hAlign="stretch">
-            <HStack gap={2} vAlign="center">
-              {narrow && (
+    <div className={"shell" + (left ? " left" : "") + (right ? " right" : "")}>
+      {left && <nav aria-label="管理后台">{navigation}</nav>}
+      <div className="workspace">
+        <header>
+          <div className="inline">
+            <button
+              className="tool"
+              aria-label="打开导航"
+              aria-expanded={left}
+              onClick={() => {
+                if (innerWidth < 1200) setRight(false);
+                setLeft(!left);
+              }}
+            >
+              <Icon name="Sidebar" />
+            </button>
+            <button
+              className="tool"
+              aria-label="收藏当前页"
+              aria-pressed={favorites.includes(page)}
+              onClick={toggleStar}
+            >
+              <Icon name="Star" />
+            </button>
+            <span className="breadcrumb">
+              {page < 3 ? "语音输入" : "服务设置"}
+              <span>/</span>
+              <b>{nav[page]}</b>
+            </span>
+          </div>
+          <div className="inline">
+            <button
+              className="global-search"
+              aria-label="打开搜索"
+              onClick={() => setSearch(true)}
+            >
+              <Icon name="Search" size={16} />
+              <span>搜索</span>
+              <kbd>⌘K</kbd>
+            </button>
+            <button
+              className="tool"
+              aria-label="切换明暗主题"
+              onClick={() => {
+                localStorage.theme = dark ? "light" : "dark";
+                setDark(!dark);
+              }}
+            >
+              <Icon name="Sun" />
+            </button>
+            <button
+              className="tool"
+              aria-label="查看历史"
+              onClick={() => go(1)}
+            >
+              <Icon name="ClockCounterClockwise1" />
+            </button>
+            <button
+              className="tool flip"
+              aria-label="服务状态"
+              aria-expanded={right}
+              onClick={() => {
+                if (innerWidth < 900) setLeft(false);
+                setRight(!right);
+              }}
+            >
+              <Icon name="Sidebar" />
+            </button>
+          </div>
+        </header>
+        <main ref={content}>
+          {(error || modelError || historyError) && (
+            <div className="row alert">
+              <ErrorText message={error || modelError || historyError} />
+              <div className="inline">
+                {dirty && error && <Button onClick={retry}>重试保存</Button>}
                 <Button
-                  label="返回"
-                  variant="ghost"
-                  isIconOnly
-                  icon={<Icon icon={ArrowLeftIcon} />}
-                  onClick={() => setMenu(true)}
-                />
-              )}
-              <Heading level={2}>{nav[page].label}</Heading>
-            </HStack>
-            {error && <Banner status="error" title={error} />}
-            {message && <Text type="body">{message}</Text>}
-            {dirty && error && (
-              <Button
-                label="放弃本地更改，重新载入"
-                onClick={() => run(reload)}
+                  onClick={() => {
+                    if (error) void reload();
+                    if (modelError) void loadModels();
+                    if (historyError) void loadHistory();
+                  }}
+                >
+                  {dirty && error ? "放弃更改并载入" : "重新载入"}
+                </Button>
+              </div>
+            </div>
+          )}
+          {!settings && !error && <Loading />}
+          {settings && page === 0 && (
+            <Overview rows={rows} settings={settings} loading={loading} />
+          )}
+          {settings && (
+            <Activity mode={page === 1 ? "visible" : "hidden"}>
+              <History
+                settings={settings}
+                rows={rows}
+                loading={loading}
+                refresh={loadHistory}
+                selected={selected}
+                select={select}
               />
-            )}
-            {page !== 0 &&
-              s &&
-              note(
-                dirty
-                  ? "正在同步…"
-                  : s.Updated
-                    ? "版本 " +
-                      s.Rev +
-                      " · " +
-                      stamp(s.Updated) +
-                      " · " +
-                      s.Device
-                    : "设置将自动同步到桌面端",
-              )}
-            {page === 0 && c && (
-              <>
-                <VStack gap={4} hAlign="stretch">
-                  <Heading level={3}>语音识别</Heading>
-                  {note(
-                    "Qwen-Audio-4-ASR · 默认实时识别，断流后自动分段恢复。",
-                  )}
-                  <Selector
-                    label="百炼地域"
-                    value={c.Region}
-                    options={[
-                      { label: "中国内地 · 北京", value: "cn-beijing" },
-                      { label: "国际 · 新加坡", value: "ap-southeast-1" },
-                    ]}
-                    onChange={(v) => setConfig({ ...c, Region: v })}
-                  />
-                  {field("百炼 API Key", "ASRKey")}
-                  {field("工作空间 ID（选填）", "Workspace")}
-                </VStack>
-                <Divider />
-                <VStack gap={4} hAlign="stretch">
-                  <Heading level={3}>文字整理</Heading>
-                  {note(
-                    "使用兼容 OpenAI Chat Completions 的接口。密钥只保存在自托管服务端。",
-                  )}
-                  {field("接口地址", "Base")}
-                  {field("模型名称", "Model")}
-                  {field("LLM API Key", "LLMKey")}
-                  <HStack gap={3}>
-                    <Button
-                      label="保存模型"
-                      variant="primary"
-                      onClick={() =>
-                        run(async () => {
-                          await api("models", c);
-                          await models();
-                          setMessage("模型配置已保存");
-                        })
-                      }
-                    />
-                    <Button
-                      label="测试连接"
-                      variant="secondary"
-                      onClick={() =>
-                        run(async () => {
-                          setMessage("正在测试三个接口…");
-                          const t = await api<{
-                            Realtime: boolean;
-                            File: boolean;
-                            LLM: boolean;
-                          }>("check", c);
-                          const state = (ok: boolean) => (ok ? "正常" : "失败");
-                          setMessage(
-                            "实时识别 " +
-                              state(t.Realtime) +
-                              " · 文件识别 " +
-                              state(t.File) +
-                              " · 文字整理 " +
-                              state(t.LLM),
-                          );
-                        })
-                      }
-                    />
-                  </HStack>
-                </VStack>
-              </>
-            )}
-            {s && page === 1 && (
-              <>
-                <Selector
-                  label="主语言"
-                  options={languages}
-                  value={s.Language || "zh-Hans"}
-                  onChange={(Language) => change({ Language })}
-                />
-                <TextArea
-                  label="全局偏好"
-                  value={s.Preferences}
-                  onChange={(Preferences) => change({ Preferences })}
-                  placeholder="例如，每句话末尾都加句号。"
-                />
-                <Divider />
-                <Heading level={3}>写作风格</Heading>
-                {note(
-                  "内置自然、正式、简洁和结构化。使用桌面悬浮窗切换风格及输出格式。",
-                )}
-                {Object.entries(s.Styles).map(([key, x]) => (
-                  <VStack gap={2} key={key}>
-                    <TextArea
-                      label={x.Name}
-                      value={x.Instruction}
-                      onChange={(Instruction) =>
-                        change({
-                          Styles: { ...s.Styles, [key]: { ...x, Instruction } },
-                        })
-                      }
-                    />
-                    <Button
-                      label="删除风格"
-                      variant="ghost"
-                      onClick={() => {
-                        const Styles = { ...s.Styles };
-                        delete Styles[key];
-                        change({ Styles });
-                      }}
-                    />
-                  </VStack>
-                ))}
-                <TextInput label="新风格名称" value={name} onChange={setName} />
-                <TextArea
-                  label="风格说明"
-                  value={instruction}
-                  onChange={setInstruction}
-                />
-                <Button
-                  label="添加风格"
-                  isDisabled={
-                    !name.trim() ||
-                    !instruction.trim() ||
-                    presets.includes(name.trim()) ||
-                    name.trim() in s.Styles
-                  }
-                  onClick={() => {
-                    change({
-                      Styles: {
-                        ...s.Styles,
-                        [name.trim()]: {
-                          Name: name.trim(),
-                          Instruction: instruction,
-                        },
-                      },
-                    });
-                    setName("");
-                    setInstruction("");
-                  }}
-                />
-                <Divider />
-                <Heading level={3}>偏好版本</Heading>
-                {versions.length === 0 &&
-                  note("保存偏好或风格后，这里会显示历史版本。")}
-                {versions.map((v) => (
-                  <VStack gap={2} key={v.Rev}>
-                    {note(
-                      stamp(v.Updated) +
-                        " · " +
-                        v.Device +
-                        " · " +
-                        Object.keys(v.Styles).join("、"),
-                    )}
-                    <Text type="body">{v.Preferences || "未设置全局偏好"}</Text>
-                    <Button
-                      label={"恢复版本 " + v.Rev}
-                      variant="secondary"
-                      isDisabled={s.Rev === v.Rev}
-                      onClick={() =>
-                        change({ Preferences: v.Preferences, Styles: v.Styles })
-                      }
-                    />
-                  </VStack>
-                ))}
-              </>
-            )}
-            {s && page === 2 && (
-              <>
-                <Heading level={3}>{s.Terms.length} / 200 个词条</Heading>
-                {note(
-                  "启用的词条只发送给文字模型。每 10 次已应用的选区修改触发一次纠错复核。超出上限时，手动词条也参与压缩。",
-                )}
-                {note(c?.Agent || "等待复核")}
-                <TextInput
-                  label="新词条"
-                  value={word}
-                  onChange={setWord}
-                  placeholder="例如 Gitea"
-                />
-                <Button
-                  label="添加词条"
-                  isDisabled={
-                    !word.trim() ||
-                    [...word.trim()].length > 100 ||
-                    s.Terms.some((t) => t.Word === word.trim())
-                  }
-                  onClick={() => {
-                    change({
-                      Terms: [...s.Terms, { Word: word.trim(), Enabled: true }],
-                    });
-                    setWord("");
-                  }}
-                />
-                <List>
-                  {s.Terms.map((t, i) => (
-                    <ListItem
-                      key={t.Word}
-                      label={t.Word}
-                      description={
-                        t.Origin === "agent" ? "自动学习" : "手动添加"
-                      }
-                      endContent={
-                        <HStack gap={2} vAlign="center">
-                          <Switch
-                            label="启用"
-                            value={t.Enabled}
-                            onChange={(Enabled) =>
-                              change({
-                                Terms: s.Terms.map((x) =>
-                                  x === t ? { ...t, Enabled } : x,
-                                ),
-                              })
-                            }
-                          />
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            label="删除"
-                            onClick={() =>
-                              change({
-                                Terms: s.Terms.filter((_, j) => j !== i),
-                              })
-                            }
-                          />
-                        </HStack>
-                      }
-                    />
-                  ))}
-                </List>
-              </>
-            )}
-            {s && page === 3 && (
-              <>
-                <TextInput
-                  label="搜索记录"
-                  value={filter}
-                  onChange={setFilter}
-                />
-                <HStack gap={2}>
-                  <Button
-                    label="刷新"
-                    variant="secondary"
-                    onClick={() => run(loadHistory)}
-                  />
-                  <Button
-                    label="导出筛选结果"
-                    variant="secondary"
-                    onClick={() => {
-                      const a = document.createElement("a");
-                      a.download = "say-it.json";
-                      a.href = URL.createObjectURL(
-                        new Blob([JSON.stringify(entries, null, 2)], {
-                          type: "application/json",
-                        }),
-                      );
-                      a.click();
-                      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-                    }}
-                  />
-                </HStack>
-                <Selector
-                  label="重新整理时使用的风格"
-                  options={[
-                    ...choices(presets),
-                    ...Object.entries(s.Styles).map(([value, x]) => ({
-                      value,
-                      label: x.Name,
-                    })),
-                  ]}
-                  value={style}
-                  onChange={setStyle}
-                />
-                <Selector
-                  label="输出格式"
-                  options={choices(["纯文本", "Markdown"])}
-                  value={format}
-                  onChange={setFormat}
-                />
-                {entries.length === 0 && note("暂无匹配的记录。")}
-                {entries.map((x) => (
-                  <VStack key={x.ID} gap={3}>
-                    <Divider />
-                    {note(
-                      stamp(x.Created) +
-                        " · " +
-                        (x.Mode === "edit" ? "修改" : "听写") +
-                        " · " +
-                        (x.Duration / 1000).toFixed(1) +
-                        " 秒",
-                    )}
-                    {x.Selection && note("原选区　" + x.Selection)}
-                    {note("原始识别　" + x.Raw)}
-                    <Text type="body" style={{ whiteSpace: "pre-wrap" }}>
-                      {x.Text}
-                    </Text>
-                    {redo[x.ID] && (
-                      <Text type="body" style={{ whiteSpace: "pre-wrap" }}>
-                        {"重新整理　" + redo[x.ID]}
-                      </Text>
-                    )}
-                    <HStack gap={2}>
-                      <Button
-                        variant="secondary"
-                        label="复制"
-                        onClick={() =>
-                          run(async () => {
-                            await navigator.clipboard.writeText(
-                              redo[x.ID] || x.Text,
-                            );
-                            setMessage("已复制");
-                          })
-                        }
-                      />
-                      <Button
-                        variant="secondary"
-                        label="重新整理"
-                        onClick={() =>
-                          run(async () => {
-                            const res = await api<{ Text: string }>("redo", {
-                              ID: x.ID,
-                              Style: style,
-                              Format: format,
-                            });
-                            setRedo((r) => ({ ...r, [x.ID]: res.Text }));
-                          })
-                        }
-                      />
-                      <Button
-                        variant="ghost"
-                        label="删除"
-                        onClick={() =>
-                          run(async () => {
-                            await api("delete", { IDs: [x.ID] });
-                            await loadHistory();
-                          })
-                        }
-                      />
-                    </HStack>
-                  </VStack>
-                ))}
-              </>
-            )}
-            {s && page === 4 && (
-              <>
-                <Heading level={3}>记录保留时间</Heading>
-                {note(
-                  "只保留转录、选区和成稿。过期记录自动删除，缩短期限会立即清理。",
-                )}
-                <Selector
-                  label="保留天数"
-                  options={choices(["1", "3", "7", "14", "30", "90", "365"])}
-                  value={String(s.Retention)}
-                  onChange={(v) => {
-                    if (
-                      +v >= s.Retention ||
-                      confirm("立即删除超过新期限的记录？")
-                    )
-                      change({ Retention: +v });
-                  }}
-                />
-                <Button
-                  label="清空转录记录"
-                  variant="secondary"
-                  onClick={() =>
-                    run(async () => {
-                      if (confirm("永久删除全部转录记录？")) {
-                        await api("delete", { All: true });
-                        setHistory([]);
-                        setMessage("已清空");
-                      }
-                    })
-                  }
-                />
-                <Divider />
-                <Heading level={3}>登录安全</Heading>
-                <TextInput
-                  label="当前密码"
-                  value={current}
-                  type="password"
-                  onChange={setCurrent}
-                />
-                <TextInput
-                  label="新密码"
-                  value={password}
-                  type="password"
-                  onChange={setPassword}
-                />
-                <Button
-                  label="修改密码并重新登录"
-                  onClick={() =>
-                    run(async () => {
-                      await api("password", {
-                        Current: current,
-                        Password: password,
-                      });
-                      leave();
-                    })
-                  }
-                />
-                <Button
-                  variant="secondary"
-                  label="撤销其他设备登录"
-                  onClick={() =>
-                    run(async () => {
-                      await api("revoke", {});
-                      setMessage("其他设备需要重新登录");
-                    })
-                  }
-                />
-              </>
-            )}
-          </VStack>
-        </LayoutContent>
-      }
-    />
+            </Activity>
+          )}
+          {settings && page === 2 && (
+            <Dictionary settings={settings} change={change} sync={sync} />
+          )}
+          {models && (
+            <Activity mode={page === 3 ? "visible" : "hidden"}>
+              <Models
+                saved={models}
+                onSave={setModels}
+                checks={checks}
+                setChecks={setChecks}
+              />
+            </Activity>
+          )}
+          {settings && page === 4 && (
+            <Preferences settings={settings} change={change} sync={sync} />
+          )}
+          {settings && page === 5 && (
+            <Security
+              settings={settings}
+              dirty={dirty}
+              change={change}
+              sync={sync}
+              refresh={loadHistory}
+            />
+          )}
+        </main>
+      </div>
+      {right && <aside className="rail">{info}</aside>}
+      {(left || right) && (
+        <button className="scrim" aria-label="关闭侧栏" onClick={closeNav} />
+      )}
+      {search && (
+        <Modal
+          title="搜索"
+          close={() => {
+            setQuery("");
+            setSearch(false);
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              results[0]?.open();
+            }}
+          >
+            <Search
+              label="搜索页面、词条或转录"
+              value={query}
+              change={setQuery}
+            />
+            <div className="results">
+              {results.map(({ name, open }, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="word clip"
+                  onClick={open}
+                >
+                  {name}
+                </button>
+              ))}
+              {!results.length && <p>无匹配结果</p>}
+            </div>
+            <footer>
+              <Button
+                onClick={() => {
+                  setQuery("");
+                  setSearch(false);
+                }}
+              >
+                取消
+              </Button>
+              <Button type="submit" kind="fill" disabled={!results.length}>
+                打开
+              </Button>
+            </footer>
+          </form>
+        </Modal>
+      )}
+    </div>
   );
 }

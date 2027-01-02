@@ -98,7 +98,8 @@ func compact(terms []Term) []Term {
 
 var conflict = errors.New("revision conflict")
 
-func (s *store) save(v Settings, review []Record) error {
+func (s *store) save(v Settings, review []Record) error { return s.saveWithModels(v, review, nil) }
+func (s *store) saveWithModels(v Settings, review []Record, cfg *models) error {
 	cur := s.settings()
 	if v.Rev != cur.Rev {
 		return conflict
@@ -140,6 +141,11 @@ func (s *store) save(v Settings, review []Record) error {
 		return err
 	}
 	defer tx.Rollback()
+	if cfg != nil {
+		if _, err = tx.Exec("INSERT OR REPLACE INTO kv VALUES(?,?)", "models", encode(cfg)); err != nil {
+			return err
+		}
+	}
 	for _, r := range review {
 		res, e := tx.Exec("UPDATE history SET reviewed=1 WHERE id=? AND reviewed=0 AND eligible=1", r.ID)
 		if e != nil {

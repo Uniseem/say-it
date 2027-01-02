@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text;
@@ -11,7 +12,7 @@ namespace SayIt;
 
 internal sealed class Service
 {
-    private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
+    private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(110) };
     public string Address { get; private set; } = "";
     public string Token { get; private set; } = "";
     public JsonObject Settings { get; private set; } = new();
@@ -37,23 +38,62 @@ internal sealed class Service
         return body;
     }
 
+    public Profile Device { get; private set; } = new();
+    public bool Local => Token == "";
     public async Task Login(string url, string password)
     {
-        Address = Normalize(url);
-        Token = "";
-        Token = (await Call("login", new { Password = password }))!["token"]!.ToString();
-        await Refresh();
+        var remote = new Service { Address = Normalize(url) };
+        remote.Token = (await remote.Call("login", new { Password = password, Desktop = true }))!["token"]!.ToString();
+        var profile = Profile.Load();
+        var local = profile.Models;
+        var cfg = (await remote.Call("device"))!["Models"]!.Deserialize<Models>()!;
+        if (cfg.ASRKey != "") local = local with { ASRKey = "" };
+        if (cfg.LLMKey != "") local = local with { LLMKey = "" };
+        if (profile.Pending || local.ASRKey != "" || local.LLMKey != "")
+            cfg = (await remote.Call("device", new { Models = local, Terms = profile.Pending ? profile.Settings["Terms"] : null }))!["Models"]!.Deserialize<Models>()!;
+        var settings = (await remote.Call("settings"))!.AsObject();
+        SaveDevice(new(cfg, settings, false));
+        Address = remote.Address;
+        Token = remote.Token;
     }
-    public async Task Refresh() => Settings = (await Call("settings"))!.AsObject();
+    public void UseLocal(Models models)
+    {
+        models.Validate();
+        SaveDevice(Profile.Load() with { Models = models });
+        Token = Address = "";
+    }
+    private void SaveDevice(Profile next)
+    {
+        if (!JsonNode.DeepEquals(next.Settings, Device.Settings) || next.Models != Device.Models || next.Pending != Device.Pending)
+            next.Save();
+        Device = next;
+        Settings = next.Settings;
+    }
+    public async Task Refresh()
+    {
+        if (Local) return;
+        var token = Token;
+        var models = (await Call("device"))!["Models"]!.Deserialize<Models>()!;
+        var settings = (await Call("settings"))!.AsObject();
+        if (Token == token) SaveDevice(new(models, settings, false));
+    }
     public async Task Save(JsonObject next)
     {
         next["Device"] = "Windows";
-        Settings = (await Call("settings", next))!.AsObject();
+        if (Local)
+        {
+            if (next["Terms"] is JsonArray terms && terms.Count > 200) throw new InvalidOperationException("本地词典最多保存 200 个词条。");
+            var pending = Device.Pending || !JsonNode.DeepEquals(Settings["Terms"],next["Terms"]);
+            next["Rev"] = (next["Rev"]?.GetValue<long>() ?? 0) + 1;
+            SaveDevice(new(Device.Models,next,pending));
+        }
+        else SaveDevice(new(Device.Models,(await Call("settings", next))!.AsObject(),false));
     }
-    public async Task End(string id, string outcome)
+    public async Task Record(object record)
     {
-        try { await Call(outcome == "cancel" ? "cancel" : "confirm", new { ID = id, Outcome = outcome }); }
-        catch (Exception) { /* A failed acknowledgement must never repeat the paste. */ }
+        if (Local) return;
+        try { await Call("record", record); }
+        catch (Exception) { /* Never repeat a paste on a history failure. */ }
     }
     public string StyleId(string name) => (Settings["Styles"] as JsonObject)?.FirstOrDefault(x => x.Value?["Name"]?.ToString() == name).Key ?? name;
     public string[] Styles => new[] {"自然","正式","简洁","结构化"}.Concat((Settings["Styles"] as JsonObject ?? new()).Select(x => x.Value!["Name"]!.ToString())).ToArray();
@@ -128,18 +168,18 @@ internal sealed class Session(Service server, string selection, string style, st
     public string Transcript => Source.Length > 0 && Raw.StartsWith(Source, StringComparison.Ordinal) ? Accepted + Raw[Source.Length..] : Raw;
     private readonly MemoryStream pcm = new();
     private readonly Channel<byte[]> localFrames = Channel.CreateUnbounded<byte[]>();
-    private Channel<(byte[] data, WebSocketMessageType kind)>? frames;
-    private ClientWebSocket? socket;
+    private readonly Channel<byte[]> frames = Channel.CreateUnbounded<byte[]>();
     private readonly CancellationTokenSource cancel = new();
-    private int generation, retries;
-    private bool offline, terminal;
+    private readonly Profile profile = server.Device;
+    private CancellationTokenSource? input, editor;
+    private bool offline, terminal, final;
+    private string committed = "";
     private DateTime limit = DateTime.MaxValue;
     public event Action<string,string,string>? Update;
-    private string Start(bool file) => JsonSerializer.Serialize(new { ID=Id, Mode=Editing?"edit":"dictate", Selection=Selected, Style=style, Format=format, File=file });
     public void Begin()
     {
-        _ = Decode(server.Settings["Language"]?.ToString() ?? "zh-Hans");
-        _ = Stream(false);
+        _ = Decode(profile.Settings["Language"]?.ToString() ?? "zh-Hans");
+        _ = Recognize(false);
     }
     private async Task Decode(string lang)
     {
@@ -165,119 +205,138 @@ internal sealed class Session(Service server, string selection, string style, st
         {
             pcm.Write(bytes);
             localFrames.Writer.TryWrite(bytes);
-            if (!offline && frames?.Writer.TryWrite((bytes,WebSocketMessageType.Binary)) != true) Lose();
+            if (!offline) frames.Writer.TryWrite(bytes);
         }
     }
     public void Style(string id,string mode)
     {
         style=id; format=mode;
-        if (!offline) Send(new {Kind="style",Text=Start(false)});
+        ResetEditor();
+        Edit();
     }
-    void Send(object ev)
+    private void ResetEditor()
     {
-        if (!terminal && frames?.Writer.TryWrite((JsonSerializer.SerializeToUtf8Bytes(ev),WebSocketMessageType.Text))!=true) Lose();
+        editor?.Cancel();
+        editor=null;
+        Source=Accepted="";
     }
     public void Stop()
     {
         if (Stopped || terminal) return;
         Stopped=true;
         localFrames.Writer.TryComplete();
-        if (offline) _=Recover();
-        else {limit=DateTime.UtcNow.AddSeconds(20);Send(new {Kind="stop"});}
+        frames.Writer.TryComplete();
+        if (offline) _=Recognize(true);
+        else limit=DateTime.UtcNow.AddSeconds(20);
     }
     public void Watch()
     {
-        if (!terminal && !offline && DateTime.UtcNow>limit) Lose();
+        if (!terminal && DateTime.UtcNow > limit) Lose();
+    }
+    private void Lose()
+    {
+        limit=DateTime.MaxValue;
+        input?.Cancel();
+        ResetEditor();
+        offline=true;
+        committed=Raw="";
+        Update?.Invoke("offline","连接中断，录完后恢复","");
+        if (Stopped) _=Recognize(true);
     }
     public void Retry()
     {
-        if (offline) { retries=0; _=Recover(); }
-        else { limit=DateTime.UtcNow.AddSeconds(100); Style(style,format); }
+        if (terminal || !Stopped) return;
+        if (final) Edit();
+        else _=Recognize(true);
     }
-    private void Lose(bool manual=false)
+    private async Task Recognize(bool file)
     {
-        if (offline || terminal) return;
-        offline=true;
-        generation++;
-        try{socket?.Abort();}catch(ObjectDisposedException){}
-        frames?.Writer.TryComplete();
-        if (manual) return;
-        Update?.Invoke("offline","实时流中断，录完后恢复","");
-        if(Stopped) _=Recover();
-    }
-    private async Task Recover()
-    {
-        if (++retries>3) { Update?.Invoke("retry","网络未恢复，录音仅暂存在本机","");return; }
-        var current=generation;
-        await Task.Delay(400*retries);
-        if(current!=generation || terminal || !offline) return;
-        offline=false;
-        Update?.Invoke("recovering","正在恢复完整录音","");
-        limit=DateTime.UtcNow.AddSeconds(100);
-        await Stream(true);
-    }
-    private async Task Stream(bool file)
-    {
-        int serial=++generation;
-        using var ws=new ClientWebSocket();
-        socket=ws;
-        var q=Channel.CreateBounded<(byte[],WebSocketMessageType)>(128);
-        frames=q;
-        var ct=cancel.Token;
-        async Task Pump()
-        {
-            try
-            {
-                if (file)
-                {
-                    var all=pcm.ToArray();
-                    for(int p=0;p<all.Length;p+=65536)
-                        await ws.SendAsync(all.AsMemory(p,Math.Min(65536,all.Length-p)), WebSocketMessageType.Binary,true,ct);
-                    await ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new {Kind="stop"}).AsMemory(),WebSocketMessageType.Text,true,ct);
-                }
-                await foreach (var (data,kind) in q.Reader.ReadAllAsync(ct)) await ws.SendAsync(data.AsMemory(),kind,true,ct);
-            }
-            catch(Exception){if(serial==generation) Lose();}
-        }
+        using var task = new CancellationTokenSource();
+        input=task;
         try
         {
-            ws.Options.SetRequestHeader("Authorization","Bearer "+server.Token);
-            using var dial=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            dial.CancelAfter(TimeSpan.FromSeconds(7));
-            await ws.ConnectAsync(new Uri("ws"+server.Address[4..]+"/api/speech"),dial.Token);
-            await ws.SendAsync(Encoding.UTF8.GetBytes(Start(file)).AsMemory(),WebSocketMessageType.Text,true,ct);
-            _=Pump();
-            byte[] buffer=new byte[1048576];
-            while(serial==generation)
+            if (file) Update?.Invoke("recovering","正在恢复完整录音","");
+            void Show(string text,bool complete)
             {
-                int size=0;
-                ValueWebSocketReceiveResult r;
-                do {
-                    r=await ws.ReceiveAsync(buffer.AsMemory(size),ct);
-                    if(r.MessageType==WebSocketMessageType.Close || (size+=r.Count)>=buffer.Length) throw new IOException();
-                }while(!r.EndOfMessage);
-                if(serial!=generation) return;
-                var ev=JsonNode.Parse(buffer.AsSpan(0,size))!;
-                string kind=ev["Kind"]!.ToString(),text=ev["Text"]?.ToString()??"",src=ev["Source"]?.ToString()??"";
-                if(kind is "recover" or "busy"){Lose();return;}
-                if(kind=="fileFailed"){Lose(true);kind="retry";}
-                if(kind=="retry")limit=DateTime.MaxValue;
-                else if(Stopped && (file || kind is "preview" or "editing"))limit=DateTime.UtcNow.AddSeconds(100);
-                if(kind is "asr" or "editing")Raw=text;
-                if(kind=="segment"){Source=src;Accepted=text;}
-                if(kind is "error" or "empty" or "result") {terminal=true;limit=DateTime.MaxValue;generation++;q.Writer.TryComplete();}
-                Update?.Invoke(kind,text,src);
-                if(terminal||offline)return;
+                if (task.IsCancellationRequested) return;
+                Raw=text;
+                Update?.Invoke("asr",text,"");
+                if (complete && !Editing) { committed=text; Edit(); }
             }
+            var provider=new Providers(profile.Models);
+            var result=file ? await provider.Recover(pcm.ToArray(),Show,task.Token) :
+                await provider.Stream(frames.Reader,Show,task.Token);
+            if (task.IsCancellationRequested) return;
+            if (!Stopped || (!file && result=="" && Providers.Voiced(pcm.ToArray()))) throw new InvalidDataException();
+            limit=DateTime.MaxValue;
+            final=true;
+            Raw=committed=result;
+            if (string.IsNullOrWhiteSpace(result)) { Update?.Invoke("empty","没有识别到语音",""); return; }
+            Update?.Invoke("editing",result,"");
+            Edit();
         }
-        catch(Exception){if(serial==generation)Lose();}
-        finally{q.Writer.TryComplete();}
+        catch (Exception) when (task.IsCancellationRequested) {}
+        catch (Exception)
+        {
+            if (!file) Lose();
+            else Update?.Invoke("retry","识别失败，请检查百炼密钥、账户余额和网络。","");
+        }
+        finally { if (input==task) input=null; }
+    }
+    private async void Edit()
+    {
+        if (terminal || committed=="" || editor!=null || (Editing && !final)) return;
+        if (Source==committed && Accepted!="")
+        {
+            if (final) Update?.Invoke("result",Accepted,"");
+            return;
+        }
+        using var task=new CancellationTokenSource();
+        editor=task;
+        var text=committed;
+        try
+        {
+            var next=await new Providers(profile.Models).Rewrite(profile.Settings,Selected,style,format,text,Source,Accepted,
+                t=>{ if (!task.IsCancellationRequested && final) Update?.Invoke("preview",t,""); },task.Token);
+            if (task.IsCancellationRequested) return;
+            Source=text; Accepted=next;
+            if (!final || text!=committed) Update?.Invoke("segment",next,text);
+        }
+        catch (Exception)
+        {
+            if (task.IsCancellationRequested || text==committed && !final) return;
+            if (text==committed) { Update?.Invoke("retry","整理失败，请检查文字模型后重试。",""); return; }
+        }
+        finally { if (editor==task) editor=null; }
+        Edit();
     }
     public void Finish(string outcome)
     {
-        generation++; terminal=true;
-        cancel.Cancel(); localFrames.Writer.TryComplete();frames?.Writer.TryComplete();
-        socket?.Dispose();pcm.SetLength(0);
-        _=server.End(Id,outcome);
+        if (terminal) return;
+        terminal=true;
+        input?.Cancel(); editor?.Cancel(); cancel.Cancel();
+        frames.Writer.TryComplete(); localFrames.Writer.TryComplete();
+        if (outcome!="cancel") _=server.Record(new { ID=Id, Mode=Editing?"edit":"dictate", Selection=Selected, Style=style,
+            Format=format, Raw, Text=Result, Duration=pcm.Length/32, Outcome=outcome, Rev=profile.Settings["Rev"] });
+        pcm.Dispose();
+    }
+}
+
+[method: System.Text.Json.Serialization.JsonConstructor]
+internal sealed record Profile(Models Models, JsonObject Settings, bool Pending)
+{
+    public Profile() : this(new(), new JsonObject { ["Language"]="zh-Hans", ["Retention"]=7, ["Terms"]=new JsonArray() }, false) {}
+    private static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SayIt","profile.dat");
+    public static Profile Load()
+    {
+        if (!File.Exists(FileName)) return new();
+        var bytes=ProtectedData.Unprotect(File.ReadAllBytes(FileName),null,DataProtectionScope.CurrentUser);
+        return JsonSerializer.Deserialize<Profile>(bytes)!;
+    }
+    public void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FileName)!);
+        File.WriteAllBytes(FileName+".tmp",ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(this),null,DataProtectionScope.CurrentUser));
+        File.Move(FileName+".tmp", FileName,true);
     }
 }

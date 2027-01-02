@@ -23,14 +23,14 @@ internal sealed partial class Desktop
                 Add(Pick(api.Styles,config.Style,s=>{config.Style=s;config.Save();}));
                 Add(Label("输出格式"));
                 Add(Pick(new[]{"纯文本","Markdown"},config.Format,s=>{config.Format=s;config.Save();}));
-                Row("全局偏好","自动同步",()=>Go("全局偏好"));
+                Row("全局偏好",api.Local?"本地保存":"自动同步",()=>Go("全局偏好"));
                 Row("自定义风格","新建与编辑",()=>Go("自定义风格"));
-                Row("版本记录","查看与恢复",Versions);break;
+                if(!api.Local)Row("版本记录","查看与恢复",Versions);break;
             case "全局偏好":
                 Add(Label("适用于所有风格。停止输入后自动保存。"));
                 var pref=Add(new TextBox{AcceptsReturn=true,Height=160,TextWrapping=TextWrapping.Wrap,Text=prefDraft});
                 pref.TextChanged+=(_,_)=>{prefDraft=pref.Text;debounce.Stop();debounce.Start();};
-                Actions(Btn("版本记录",Versions),Btn("完成",async()=>{await SavePreference();if(page=="全局偏好"&&prefDraft==Pref)Go("写作与格式");},true));break;
+                Actions(Btn(api.Local?"返回":"版本记录",()=>{if(api.Local)Go("写作与格式");else Versions();}),Btn("完成",async()=>{await SavePreference();if(page=="全局偏好"&&prefDraft==Pref)Go("写作与格式");},true));break;
             case "自定义风格":
                 if(api.Settings["Styles"] is JsonObject styles)
                     foreach(var s in styles)Row(s.Value!["Name"]!.ToString(),"编辑",()=>{styleId=s.Key;styleName=s.Value!["Name"]!.ToString();Go("编辑风格");});
@@ -44,7 +44,7 @@ internal sealed partial class Desktop
                     if(await Confirm("删除风格？","其他设备也会移除这个风格。","删除"))
                         await Guard(async()=>{custom.Remove(styleId);await api.Save(v);if(config.Style==styleName){config.Style="自然";config.Save();}Go("自定义风格");});
                 }));
-                Actions(Btn("取消",()=>Go("自定义风格")),Btn("保存并同步",async()=>await Guard(async()=>{
+                Actions(Btn("取消",()=>Go("自定义风格")),Btn(api.Local?"保存到本机":"保存并同步",async()=>await Guard(async()=>{
                     string n=name.Text.Trim();
                     if(n==""||text.Text.Trim()==""||n!=styleName&&api.Styles.Contains(n)){Status("请填写不重复的名称和整理要求。",true);return;}
                     custom[styleId==""?Guid.NewGuid().ToString():styleId]=new JsonObject{["Name"]=n,["Instruction"]=text.Text};
@@ -56,7 +56,7 @@ internal sealed partial class Desktop
                 Add(new ProgressBar{Maximum=200,Value=terms.Count});
                 var query=Add(new TextBox{PlaceholderText="搜索词条"});
                 var disabled=Add(new CheckBox{Content="只看已停用"});
-                Actions(Btn("学习记录",Learning),Btn("添加词条",()=>Term(terms,null),true));
+                Actions(Btn(api.Local?"本地模式说明":"学习记录",()=>{if(api.Local)Go("数据与权限");else Learning();}),Btn("添加词条",()=>Term(terms,null),true));
                 var list=Add(new StackPanel{Spacing=5});
                 void Filter(){
                     list.Children.Clear();
@@ -84,7 +84,8 @@ internal sealed partial class Desktop
         var word=new TextBox{Header="正确拼写",Text=old};
         var enabled=new ToggleSwitch{Header="启用词条",IsOn=term?["Enabled"]?.GetValue<bool>()??true};
         stack.Children.Add(word);stack.Children.Add(enabled);
-        if(terms.Count>=200)stack.Children.Add(Label("超过 200 条时自动压缩，手动词条也会参与。"));
+        if(api.Local && terms.Count>=200 && term==null){Status("本地词典已满，请先移除词条。",true);return;}
+        if(!api.Local && terms.Count>=200)stack.Children.Add(Label("超过 200 条时自动压缩，手动词条也会参与。"));
         var dialog=new ContentDialog{XamlRoot=nav.XamlRoot,Title=old==""?"添加词条":"词条详情",Content=stack,PrimaryButtonText="保存",CloseButtonText="取消",SecondaryButtonText=term==null?"":"删除"};
         var result=await dialog.ShowAsync();
         if(result==ContentDialogResult.None)return;

@@ -1,0 +1,43 @@
+name: Linux server
+on:
+  workflow_dispatch:
+jobs:
+  linux:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Uniseem/say-it' }}
+    runs-on: bero-linux
+    timeout-minutes: 35
+    container:
+      image: golang:1.27.5-bookworm
+    env:
+      GOMAXPROCS: '2'
+      BUILD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build console and package server
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+          apt-get update -qq
+          apt-get install -y --no-install-recommends curl xz-utils
+          curl -fsSLO https://nodejs.org/dist/v22.20.0/node-v22.20.0-linux-x64.tar.xz
+          curl -fsSLO https://nodejs.org/dist/v22.20.0/SHASUMS256.txt
+          sha256sum --check --ignore-missing SHASUMS256.txt
+          tar -xJf node-v22.20.0-linux-x64.tar.xz -C /usr/local --strip-components=1
+          (cd web && npm ci && npm run build)
+          mkdir -p build/linux
+          echo "$BUILD_SHA" > build/linux/commit.txt
+          echo "0.1.0" > build/linux/version.txt
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o build/linux/say-it-server ./cmd/server
+          build/linux/say-it-server -help
+          tar -czf Say-It-Server-linux-amd64.tar.gz -C build/linux say-it-server commit.txt version.txt
+          sha256sum Say-It-Server-linux-amd64.tar.gz > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: say-it-server-linux-amd64
+          path: |
+            Say-It-Server-linux-amd64.tar.gz
+            SHA256.txt
+          if-no-files-found: error
