@@ -74,7 +74,7 @@ extension Model {
 
     func pasteLast() {
         let dest = readTarget(false)
-        guard speech == nil, !last.isEmpty, dest.editable, dest.length == 0, postPaste(last) else {
+        guard speech == nil, !last.isEmpty, dest.editable, dest.length == 0, postPaste(last, dest) else {
             NSSound.beep()
             return
         }
@@ -86,6 +86,9 @@ extension Model {
            Binding.modifiers(CGEventSource.flagsState(.combinedSessionState)) == 0 {
             cancel()
             return
+        }
+        if target.weChatWindow != nil && !target.windowChanged && result.isEmpty && !target.stillFrontmost {
+            target.windowChanged = true
         }
         if running {
             let n = Int(Date().timeIntervalSince(started))
@@ -119,7 +122,7 @@ extension Model {
         level = 0
         stage = "正在识别"
         if selection.isEmpty {
-            target = readTarget(false)
+            target = target.atStop(readTarget(false))
             if target.blocked {
                 cancel()
                 message = "输入目标受保护，已取消。"
@@ -184,12 +187,21 @@ extension Model {
             refreshTray()
         }
         let now = readTarget(!selection.isEmpty)
-        guard now.editable, now == target, !selection.isEmpty || now.length == 0 else {
-            fallback(s)
+        if target.weChatWindow != nil, now == target, !now.blocked, selection.isEmpty, s.start.Mode == "dictate" {
+            let posted = postPaste(text, now)
+            fallback(s, reason:posted ? "已尝试粘贴到微信，请核对" : "无法准备剪贴板")
             return
         }
-        guard postPaste(text) else {
-            fallback(s)
+        guard target.editable, now.editable else {
+            fallback(s, reason:"未找到可用的输入框")
+            return
+        }
+        guard now == target, !selection.isEmpty || now.length == 0 else {
+            fallback(s, reason:"输入框、光标或选区已变化")
+            return
+        }
+        guard postPaste(text, now) else {
+            fallback(s, reason:"无法准备剪贴板")
             return
         }
         stage = selection.isEmpty ? "正在确认插入" : "正在确认替换"
@@ -207,7 +219,7 @@ extension Model {
                 }
             }
             guard let self, self.speech === s else { return }
-            self.fallback(s, uncertain: true)
+            self.fallback(s, reason:"未能确认插入，请先核对输入框")
         }
     }
     func acknowledge(_ s: Speech, _ outcome: String) {
@@ -224,12 +236,12 @@ extension Model {
             if self?.speech === s { self?.cancel() }
         }
     }
-    func fallback(_ s: Speech, uncertain: Bool = false) {
+    func fallback(_ s: Speech, reason: String) {
         acknowledge(s, "copy")
         revision += 1
         previous = ""
         canCopy = true
-        stage = uncertain ? "未能确认插入，请先核对输入框" : "未能自动插入"
+        stage = reason
         panel(true)
     }
     func copyResult() {

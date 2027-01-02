@@ -23,7 +23,7 @@ Default to hold Shift+W. Match the exact modifier set and main key. Suppress the
 
 The desktop accepts a new recording only after the current one ends. Capture, upload, recognition and editing may overlap **within** an operation. Ignore new start requests during processing, reconnects or retries. Never queue keystrokes. The active stop gesture and Escape still work. Release the slot after a single insertion, cancellation, terminal failure or transfer to a copy-only result. A late response cannot take the slot back.
 
-Check for password, secure and other sensitive fields before reading the selection, opening the microphone or uploading anything. Refuse the shortcut there. Recheck on focus changes and immediately before insertion, including local insertion and **Paste last dictation**. If a sensitive target gains focus, cancel active capture and processing without writing anything. If the platform cannot establish whether a focused field is secure, do not read or write that field.
+Check for password, secure and other sensitive fields before reading the selection, opening the microphone or uploading anything. Refuse the shortcut there. Recheck on focus changes and immediately before insertion, including local insertion and **Paste last dictation**. If a sensitive target gains focus, cancel active capture and processing without writing anything. If the platform cannot establish whether a focused field is secure, do not read or write that field. The window-only WeChat exception below applies only when there is no exposed field.
 
 ### Microphone and duration
 
@@ -131,6 +131,10 @@ If a selection appears after dictation starts, keep dictation mode and offer **C
 When insertion fails, show the full result in a scrollable preview with a prominent **Copy all** button fixed below it. Let the user expand long results. Hide the original selection and recording controls. A failed copy leaves the text available for retry. Show a brief confirmation before closing on success.
 
 ### Paste and undo
+
+On macOS, the system accessibility query can miss a focused chat editor. If it finds no usable range, query the frontmost application and its focused window. Accept only a focused text control in that process with one readable range. Stop on secure input, a password field or an invalid range. Distinguish a missing target, changed focus or selection, clipboard preparation failure and an unconfirmed paste in the overlay.
+
+WeChat 4 may expose only its main window. Say It cannot identify the conversation, field or selection in that case. For ordinary dictation in macOS WeChat only, attempt one paste if no focused control is exposed, secure input is off and the same standard, nonmodal main window remains in front from start through release and delivery. An observed change of window disarms this path. Never press Return or retry. Keep the result and Copy button visible for verification. Exclude selection edits and Paste last dictation.
 
 After a paste to an external application, check that the same field still has focus and the selection has collapsed at the expected position. macOS uses UTF-16 offsets. Windows compares UI Automation range endpoints in character units. If focus changes or the caret cannot be confirmed within 500 ms, keep the result visible for copying. Check the range only. Do not read the surrounding text.
 

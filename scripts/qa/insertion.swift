@@ -138,7 +138,14 @@ import Carbon.HIToolbox
         }
         precondition(model.recordingStart(for: word).Mode == "edit")
 
-        func check(_ dest: Target, _ responses: [Target], posts: Int, copy: Bool) async {
+        let protected = Target(blocked:true)
+        let appCaret = Target.resolve(Target()) { caret }
+        precondition(appCaret == caret)
+        precondition(Target.resolve(protected) { fatalError("Protected focus must not fall back") }.blocked)
+        precondition(Target.resolve(word) { fatalError("An existing selection must win") } == word)
+        precondition(Target.resolve(Target()) { protected }.blocked)
+        func check(_ dest: Target, _ responses: [Target], posts: Int, copy: Bool,
+                   clipboard: Bool = true, reason: String? = nil) async {
             let info = model.recordingStart(for: dest)
             let session = Speech(Service(address: ""), info, Settings(), Models())
             model.speech = session
@@ -152,10 +159,10 @@ import Carbon.HIToolbox
                 defer { reads += 1 }
                 return responses[min(reads, responses.count - 1)]
             }
-            model.postPaste = { value in
-                precondition(value == text)
+            model.postPaste = { value, target in
+                precondition(value == text && target == dest)
                 requests += 1
-                return true
+                return clipboard
             }
             model.receive(Event(Kind: "result", Text: text), session)
             for _ in 0..<200 {
@@ -163,6 +170,7 @@ import Carbon.HIToolbox
                 try! await Task.sleep(nanoseconds: 10_000_000)
             }
             precondition(requests == posts && model.canCopy == copy)
+            if let reason { precondition(model.stage == reason) }
             if copy {
                 precondition(model.speech === session && model.result == text)
                 if info.Mode == "dictate" { precondition(model.last == text) }
@@ -171,6 +179,27 @@ import Carbon.HIToolbox
                 precondition(model.speech == nil && model.stage == "已插入")
             }
         }
+        let weChat = Target(pid:7, weChatWindow:AXUIElementCreateApplication(7))
+        let different = Target(pid:7, weChatWindow:AXUIElementCreateApplication(8))
+        precondition(!weChat.editable && weChat.editSelection.isEmpty)
+        precondition(weChat.atStop(weChat) == weChat && weChat.atStop(different) == Target())
+        precondition(weChat.atStop(protected).blocked && weChat.atStop(caret) == Target())
+        precondition(Target().atStop(weChat) == Target() && caret.atStop(weChat) == Target())
+        var interrupted = weChat
+        interrupted.windowChanged = true
+        precondition(interrupted.atStop(weChat) == Target())
+        await check(interrupted, [weChat], posts:0, copy:true)
+        await check(weChat, [weChat], posts:1, copy:true, reason:"已尝试粘贴到微信，请核对")
+        await check(weChat, [different], posts:0, copy:true)
+        await check(weChat, [protected], posts:0, copy:true)
+        await check(weChat, [weChat], posts:1, copy:true, clipboard:false, reason:"无法准备剪贴板")
+        await check(word, [weChat], posts:0, copy:true)
+        print("PASS: one WeChat paste, visible result, protected controls and window changes")
+        await check(appCaret, [appCaret,done], posts:1, copy:false)
+        await check(caret, [Target()], posts:0, copy:true, reason:"未找到可用的输入框")
+        await check(caret, [other], posts:0, copy:true, reason:"输入框、光标或选区已变化")
+        await check(caret, [caret], posts:1, copy:true, clipboard:false, reason:"无法准备剪贴板")
+        await check(caret, [protected], posts:0, copy:true)
         await check(object, [object], posts: 0, copy: true)
         await check(mixed, [mixed], posts: 0, copy: true)
         await check(caret, [caret], posts: 1, copy: true)

@@ -85,7 +85,7 @@ struct Device: Codable {
     var service = Service(address: "")
     var speech: Speech?, target = Target()
     var readTarget: (Bool) -> Target = Target.current(read:)
-    var postPaste: (String) -> Bool = Clipboard.paste
+    var postPaste: (String, Target) -> Bool = Clipboard.paste
     var writeCopy: (String) -> Bool = Clipboard.copy
     var started = Date(), stopped: Date?, noticeUntil = Date.distantPast
     var revision = 0

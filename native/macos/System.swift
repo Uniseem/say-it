@@ -146,37 +146,96 @@ struct Target: Equatable {
     var start = 0, length = 0
     var text = ""
     var blocked = false
+    var weChatWindow: AXUIElement?
+    var windowChanged = false
+
+    var stillFrontmost: Bool {
+        guard let window = weChatWindow, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.08)
+        var focused: CFTypeRef?
+        return AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused) == .success
+            && focused.map { CFEqual(window, $0) } == true
+    }
+    func atStop(_ next: Target) -> Target {
+        if next.blocked { return next }
+        if weChatWindow != nil || next.weChatWindow != nil { return self == next ? next : Target() }
+        return next
+    }
     static func current(read: Bool) -> Target {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return Target(blocked: true) }
         func attribute(_ object: AXUIElement, _ key: String) -> CFTypeRef? {
             var value: CFTypeRef?
             return AXUIElementCopyAttributeValue(object, key as CFString, &value) == .success ? value : nil
         }
-        guard let obj = attribute(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
-            CFGetTypeID(obj) == AXUIElementGetTypeID()
-        else { return Target() }
-        let el = obj as! AXUIElement
-        if (attribute(el, kAXSubroleAttribute) as? String)?.contains("Secure") == true {
-            return Target(blocked: true)
+        func element(_ object: AXUIElement, _ key: String) -> AXUIElement? {
+            guard let obj = attribute(object, key), CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
+            return (obj as! AXUIElement)
         }
-        guard let value = attribute(el, kAXSelectedTextRangeAttribute),
-            CFGetTypeID(value) == AXValueGetTypeID()
-        else { return Target() }
-        var r = CFRange()
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(el, &pid) == .success, AXValueGetValue(value as! AXValue, .cfRange, &r),
-            r.location >= 0, r.length >= 0
-        else { return Target(blocked: true) }
-        var result = Target(pid: pid, identity: CFHash(el), start: r.location, length: r.length)
-        if read && r.length > 0 {
-            guard let text = attribute(el, kAXSelectedTextAttribute) as? String, !text.isEmpty else {
-                return Target(blocked: true)
+        func secure(_ el: AXUIElement) -> Bool {
+            (attribute(el, kAXSubroleAttribute) as? String)?.contains("Secure") == true
+                || attribute(el, "AXProtectedContent") as? Bool == true
+        }
+        func range(_ el: AXUIElement) -> CFRange? {
+            func decode(_ obj: CFTypeRef?) -> CFRange? {
+                guard let obj, CFGetTypeID(obj) == AXValueGetTypeID() else { return nil }
+                var r = CFRange()
+                return AXValueGetValue(obj as! AXValue, .cfRange, &r) ? r : nil
             }
-            result.text = text
+            if let r = decode(attribute(el,kAXSelectedTextRangeAttribute)) { return r }
+            guard let ranges = attribute(el,kAXSelectedTextRangesAttribute) as? [AnyObject],
+                  ranges.count == 1 else { return nil }
+            return decode(ranges[0])
         }
-        return result
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return Target() }
+        func inspect(_ el: AXUIElement, fallback: Bool) -> Target {
+            if secure(el) { return Target(blocked:true) }
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(el,&pid) == .success, pid == front else { return Target() }
+            if fallback {
+                guard let role = attribute(el,kAXRoleAttribute) as? String,
+                      [kAXTextAreaRole,kAXTextFieldRole,kAXComboBoxRole].contains(role),
+                      attribute(el,kAXFocusedAttribute) as? Bool == true,
+                      attribute(el,kAXEnabledAttribute) as? Bool != false else { return Target() }
+            }
+            guard let r = range(el) else { return Target() }
+            guard r.location >= 0, r.length >= 0 else { return Target(blocked:true) }
+            var result = Target(pid:pid,identity:CFHash(el),start:r.location,length:r.length)
+            if read && r.length > 0 {
+                guard let text = attribute(el,kAXSelectedTextAttribute) as? String, !text.isEmpty else {
+                    return Target(blocked:true)
+                }
+                result.text = text
+            }
+            return result
+        }
+        // Some custom editors expose keyboard focus only through their application's AX tree.
+        let root = AXUIElementCreateSystemWide()
+        let global = element(root, kAXFocusedUIElementAttribute)
+        let system = global.map { inspect($0, fallback:false) } ?? Target()
+        return resolve(system) {
+            let app = AXUIElementCreateApplication(front)
+            AXUIElementSetMessagingTimeout(app,0.18)
+            let window = element(app, kAXFocusedWindowAttribute)
+            let focused = element(app, kAXFocusedUIElementAttribute)
+                ?? window.flatMap { element($0, kAXFocusedUIElementAttribute) }
+            guard !IsSecureEventInputEnabled() else { return Target(blocked:true) }
+            guard let active = NSWorkspace.shared.frontmostApplication, active.processIdentifier == front else { return Target() }
+            if let focused { return inspect(focused, fallback:true) }
+
+            // WeChat 4 can expose only the window and its traffic lights. Never infer a selection.
+            guard active.bundleIdentifier == "com.tencent.xinWeChat", global == nil, let window,
+                  attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+                  attribute(window, kAXModalAttribute) as? Bool != true, !secure(window),
+                  attribute(window, kAXMainAttribute) as? Bool == true else { return Target() }
+            return Target(pid:front, weChatWindow:window)
+        }
     }
-    var editable: Bool { pid > 0 && !blocked }
+    static func resolve(_ system: Target, application: () -> Target) -> Target {
+        if system.blocked || system.editable { return system }
+        return application()
+    }
+    var editable: Bool { pid > 0 && !blocked && weChatWindow == nil }
 
     // An AX range may represent an attachment. Keep its range to prevent overwriting it.
     var editSelection: String {
@@ -196,8 +255,9 @@ struct Target: Equatable {
         p.clearContents()
         return p.setString(text, forType: .string)
     }
-    static func paste(_ text: String) -> Bool {
-        guard !restoring, let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+    static func paste(_ text: String, to target: Target) -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+              !IsSecureEventInputEnabled(), !restoring, let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
             let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false)
         else { return false }
         let p = NSPasteboard.general
@@ -212,7 +272,9 @@ struct Target: Equatable {
             }
             original.append(snapshot)
         }
-        guard p.changeCount == version, copy(text) else { return false }
+        guard !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+              target.weChatWindow == nil || target.stillFrontmost,
+              p.changeCount == version, copy(text) else { return false }
         let inserted = p.changeCount
         restoring = true
         down.setIntegerValueField(.eventSourceUserData, value: Hotkeys.pasteMarker)
