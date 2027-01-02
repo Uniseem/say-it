@@ -67,6 +67,44 @@ func TestDeviceCredentialsAndHistory(t *testing.T) {
 		t.Fatal("unbounded recording")
 	}
 }
+func TestObjectSelectionDoesNotTrainDictionary(t *testing.T) {
+	a := testAPI(t)
+	a.devices["desktop"] = true
+	a.tokens["desktop"] = time.Now().Add(time.Hour)
+	legacy := editExample{"\uFFFC", "dictated words", "Dictated words."}.record("old")
+	if err := a.record(legacy); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	defer ts.Close()
+	c := client.Client{URL: ts.URL, Token: "desktop"}
+	for _, outcome := range []string{"copy", "applied"} {
+		rec := legacy
+		rec.ID, rec.Outcome = outcome, outcome
+		if err := c.Call(t.Context(), "record", rec, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real := editExample{"字", "改成词", "词"}.record("real")
+	if err := c.Call(t.Context(), "record", real, nil); err != nil {
+		t.Fatal(err)
+	}
+	var rows []Record
+	if err := c.Call(t.Context(), "history", nil, &rows); err != nil || len(rows) != 4 {
+		t.Fatalf("history count %d, error %v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.ID == "copy" || row.ID == "applied" {
+			if row.Mode != "dictate" || row.Selection != "" || row.Raw != legacy.Raw || row.Text != legacy.Text || row.Outcome != row.ID {
+				t.Fatal("placeholder selection corrupted the dictation record")
+			}
+		}
+	}
+	if batch := a.batch(); len(batch) != 1 || batch[0].ID != real.ID {
+		t.Fatal("only the genuine one-character edit should be eligible")
+	}
+}
+
 func TestDeviceCompression(t *testing.T) {
 	a, e := New(t.TempDir(), http.NotFoundHandler())
 	if e != nil {

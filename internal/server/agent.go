@@ -21,7 +21,9 @@ type proposal struct {
 
 func (a *API) batch() []Record {
 	a.purge()
-	rows, _ := list[Record](a.store, "SELECT body FROM history WHERE eligible=1 AND reviewed=0 ORDER BY ts,rowid LIMIT 10")
+	rows, _ := list[Record](a.store, `SELECT body FROM history
+ WHERE eligible=1 AND reviewed=0 AND json_extract(body,'$.Selection') IS NOT char(65532)
+ ORDER BY ts,rowid LIMIT 10`)
 	return rows
 }
 func (a *API) finishBatch(rows []Record, proposals []proposal, rev int64) error {

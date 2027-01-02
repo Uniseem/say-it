@@ -284,6 +284,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "无效的转录记录")
 			return
 		}
+		// Older clients reported a rich-text object as a one-character edit.
+		if record.Mode == "edit" && record.Selection == "\uFFFC" {
+			record.Mode, record.Selection = "dictate", ""
+		}
 		err = a.record(record)
 		if err == nil && record.Outcome == "applied" && record.Mode == "edit" {
 			a.wakeReview()
