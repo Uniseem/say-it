@@ -81,7 +81,11 @@ private struct CopyResult: View {
 struct Overlay: View {
     @ObservedObject var m: Model
     var body: some View {
-        if m.canCopy {
+        if m.pasteNotice {
+            Label(m.stage, systemImage:"doc.on.clipboard")
+                .font(.system(size:15, weight:.medium))
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+        } else if m.canCopy {
             CopyResult(m: m, layout: CopyLayout(m.result, expanded: m.expanded))
         } else {
             recording
@@ -331,7 +335,7 @@ struct Overlay: View {
         }
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
         let work = screen.visibleFrame
-        let height: CGFloat = model.canCopy
+        let height: CGFloat = model.pasteNotice ? 54 : model.canCopy
             ? CopyLayout(model.result, expanded: model.expanded).height
             : model.expanded
             ? 322
@@ -339,9 +343,12 @@ struct Overlay: View {
                 + (model.display.count > 27 || model.display.contains("\n")
                     || model.display.count + model.previous.count > 32 ? 28 : 0)
         var frame = panel.frame
-        frame.size = NSSize(width: 560, height: height)
+        let width: CGFloat = model.pasteNotice ? 320 : 560
+        let center = frame.midX
+        frame.size = NSSize(width: width, height: height)
+        frame.origin.x = center - width/2
         if !hasPlacement || !work.intersects(frame) {
-            frame.origin = NSPoint(x: work.midX - 280, y: work.minY + 74)
+            frame.origin = NSPoint(x: work.midX - width/2, y: work.minY + 74)
         }
         frame.origin.x = min(max(frame.minX, work.minX), work.maxX - frame.width)
         frame.origin.y = min(max(frame.minY, work.minY), work.maxY - height)

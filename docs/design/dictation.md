@@ -51,7 +51,7 @@ Keep the transcript in one place. Use the footer for the current status and the 
 | Stream lost | Continue capture and show **Will transcribe after recording**. After stop, show **Waiting for network** or **Recovering full recording**. Keep local text visible. |
 | Recognizing or editing after stop | Identify the pending stage. Offer cancellation and, for delayed dictation, **Insert local text**. |
 | Server unavailable or model error | Explain which stage failed. Offer same-model retry, cancel and any safe local result. |
-| Missing focus, changed selection or uncertain insertion | Keep the result with **Copy** and **Close**. Never retry insertion automatically. |
+| Missing focus, changed selection or a paste that could not be posted | Keep the result with **Copy** and **Close**. Never retry automatically. |
 
 ### Manual local insertion and cancellation
 
@@ -124,9 +124,9 @@ In dictation mode, recording can start without a text field. When the user relea
 | A field has focus throughout, or the user selects one during recording | Verify that the field identified at stop still has focus and insert once. |
 | The user moves from field A to B while recording | Target B. Insert there if it retains focus. |
 | No field has focus at stop, or focus changes while waiting | Show the result in the same overlay. Clicking a field later never triggers automatic insertion. |
-| The target is uncertain, insertion fails or success is unclear | Offer to copy the result. Never retry blindly and risk duplicate input. |
+| Paste posted without confirmation | Keep the result on the clipboard and dismiss the notice after 800 ms. Never paste twice. |
 
-If a selection appears after dictation starts, keep dictation mode and offer **Copy** instead of overwriting it. Keep the final text visible and indicate whether there was no input field, focus changed or insertion could not be confirmed. Only **Copy** deliberately leaves the result on the clipboard. **Close** or Escape dismisses the result and keeps completed text history. An optional **Paste last dictation** shortcut inserts only on explicit activation into the field focused at that time.
+If a selection appears after dictation starts, keep dictation mode and offer **Copy** instead of overwriting it. Keep the final text visible and indicate whether there was no input field, focus changed or clipboard preparation failed. **Close** or Escape dismisses the result and keeps completed text history. An optional **Paste last dictation** shortcut inserts only on explicit activation into the field focused at that time.
 
 When insertion fails, show the full result in a scrollable preview with a prominent **Copy all** button fixed below it. Let the user expand long results. Hide the original selection and recording controls. A failed copy leaves the text available for retry. Show a brief confirmation before closing on success.
 
@@ -134,11 +134,11 @@ When insertion fails, show the full result in a scrollable preview with a promin
 
 On macOS, the system accessibility query can miss a focused chat editor. If it finds no usable range, query the frontmost application and its focused window. Accept only a focused text control in that process with one readable range. Stop on secure input, a password field or an invalid range. Distinguish a missing target, changed focus or selection, clipboard preparation failure and an unconfirmed paste in the overlay.
 
-WeChat 4 may expose only its main window. Say It cannot identify the conversation, field or selection in that case. For ordinary dictation in macOS WeChat only, attempt one paste if no focused control is exposed, secure input is off and the same standard, nonmodal main window remains in front from start through release and delivery. An observed change of window disarms this path. Never press Return or retry. Keep the result and Copy button visible for verification. Exclude selection edits and Paste last dictation.
+WeChat 4 may expose only its main window. Say It cannot identify the conversation, field or selection in that case. For ordinary dictation in macOS WeChat only, attempt one paste if no focused control is exposed, secure input is off and the same standard, nonmodal main window remains in front from start through release and delivery. An observed change of window disarms this path. Never press Return or retry. Treat this as an unconfirmed paste. Exclude selection edits and Paste last dictation.
 
-After a paste to an external application, check that the same field still has focus and the selection has collapsed at the expected position. macOS uses UTF-16 offsets. Windows compares UI Automation range endpoints in character units. If focus changes or the caret cannot be confirmed within 500 ms, keep the result visible for copying. Check the range only. Do not read the surrounding text.
+After a paste to an external application, check that the same field still has focus and the selection has collapsed at the expected position. macOS uses UTF-16 offsets. Windows compares UI Automation range endpoints in character units. Check only the range. If focus changes after posting or the caret cannot be confirmed within 500 ms, leave the result on the clipboard and show “Insertion uncertain. Copied to clipboard.” for 800 ms. Never repeat the paste or learn from an unconfirmed edit. If the user has copied something else, preserve the newer clipboard and offer manual copying.
 
-Perform one ordinary paste for either insertion or replacement. Keep undo and redo with the target application and operating system. Say It has no undo stack or undo shortcut. Preserve line breaks and indentation. If paste requires a temporary clipboard change, keep restoration data local and transient, restore only if the clipboard still holds Say It’s temporary value, and never include prior contents in model context or history. Offer Copy if safe paste is unavailable.
+Perform one ordinary paste for either insertion or replacement. Keep undo and redo with the target application and operating system. Say It has no undo stack or undo shortcut. Preserve line breaks and indentation. If paste requires a temporary clipboard change, keep restoration data local and transient, restore only after confirmation if the clipboard still holds Say It’s temporary value, and never include prior contents in model context or history. Offer Copy if safe paste is unavailable.
 
 ## Streaming and recovery
 
@@ -171,7 +171,8 @@ flowchart LR
     U -->|No| V[Discard late result]
     K -->|Yes| L[Insert or replace once]
     K -->|No| M[Show result with Copy]
-    L -->|Failed or uncertain| M
+    L -->|Not posted or clipboard changed| M
+    L -->|Posted but unconfirmed| W[Keep the text on the clipboard and show a brief notice]
 ```
 
 Start preview and stream directly once the mode is known. Send provider updates to the overlay. See [recovery](server.md).

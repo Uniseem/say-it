@@ -78,6 +78,7 @@ extension Model {
             NSSound.beep()
             return
         }
+        _ = finishPaste(false)
     }
 
     func tick() {
@@ -188,8 +189,8 @@ extension Model {
         }
         let now = readTarget(!selection.isEmpty)
         if target.weChatWindow != nil, now == target, !now.blocked, selection.isEmpty, s.start.Mode == "dictate" {
-            let posted = postPaste(text, now)
-            fallback(s, reason:posted ? "已尝试粘贴到微信，请核对" : "无法准备剪贴板")
+            if postPaste(text, now) { unconfirmed(s) }
+            else { fallback(s, reason:"无法准备剪贴板") }
             return
         }
         guard target.editable, now.editable else {
@@ -204,6 +205,7 @@ extension Model {
             fallback(s, reason:"无法准备剪贴板")
             return
         }
+        checkingPaste = true
         stage = selection.isEmpty ? "正在确认插入" : "正在确认替换"
         // Posting Command-V only queues an event. AX offsets use UTF-16 code units.
         let expected = now.start + text.utf16.count
@@ -219,7 +221,7 @@ extension Model {
                 }
             }
             guard let self, self.speech === s else { return }
-            self.fallback(s, reason:"未能确认插入，请先核对输入框")
+            self.unconfirmed(s)
         }
     }
     func acknowledge(_ s: Speech, _ outcome: String) {
@@ -229,7 +231,23 @@ extension Model {
             if let edit = LocalEdit(s.start.Mode, outcome, s.start.Selection, s.raw, result) { startReview(edit) }
         } else { s.record(outcome, result) }
     }
+    func unconfirmed(_ s: Speech) {
+        checkingPaste = false
+        guard finishPaste(true) else {
+            fallback(s, reason:"剪贴板已变化，请核对输入框")
+            return
+        }
+        acknowledge(s, "copy")
+        stage = "可能没有插入，已复制到剪贴板"
+        pasteNotice = true
+        panel(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            if self?.speech === s { self?.cancel() }
+        }
+    }
     func pasted(_ s: Speech) {
+        checkingPaste = false
+        _ = finishPaste(false)
         acknowledge(s, "applied")
         stage = "已插入"
         DispatchQueue.main.asyncAfter(deadline: .now() + (previous.isEmpty ? 0.18 : 0.78)) { [weak self] in
@@ -259,6 +277,9 @@ extension Model {
     func cancel() {
         guard let s = speech else { return }
         speech = nil
+        if checkingPaste { _ = finishPaste(false) }
+        checkingPaste = false
+        pasteNotice = false
         running = false
         mic.stop()
         s.cancel()

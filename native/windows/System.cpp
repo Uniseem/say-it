@@ -118,6 +118,12 @@ static bool putText(const wchar_t* text){
     GlobalFree(mem);return false;
 }
 API int clipboardText(int mode,const wchar_t* text){
+    // A posted paste can succeed without a readable caret. Leave our text in place without writing again.
+    if(mode==3){
+        const bool current=sequence && GetClipboardSequenceNumber()==sequence;
+        sequence=0;before.clear();
+        return current;
+    }
     if(!OpenClipboard(owner))return 0;
     struct Guard {~Guard(){CloseClipboard();}} guard;
     if(mode==2){
@@ -142,7 +148,10 @@ API int clipboardText(int mode,const wchar_t* text){
     sequence=GetClipboardSequenceNumber();
     INPUT keys[4]{};
     for(int i=0;i<4;i++){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=(i==0||i==3)?VK_CONTROL:'V';if(i>=2)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}
-    return SendInput(4,keys,sizeof(INPUT))==4;
+    if(SendInput(4,keys,sizeof(INPUT))==4)return 1;
+    if(emptyBefore)EmptyClipboard();else putText(before.c_str());
+    sequence=0;before.clear();
+    return 0;
 }
 
 static LRESULT CALLBACK WindowProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR, DWORD_PTR) {

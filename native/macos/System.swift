@@ -249,7 +249,21 @@ struct Target: Equatable {
 }
 
 @MainActor enum Clipboard {
-    private static var restoring = false
+    private static var pending: (version:Int, original:[NSPasteboardItem], restoreAt:DispatchTime)?
+    static func finish(keep: Bool) -> Bool {
+        guard let current = pending else { return false }
+        pending = nil
+        let board = NSPasteboard.general
+        guard board.changeCount == current.version else { return false }
+        if !keep {
+            DispatchQueue.main.asyncAfter(deadline:current.restoreAt) {
+                guard board.changeCount == current.version else { return }
+                board.clearContents()
+                if !current.original.isEmpty { board.writeObjects(current.original) }
+            }
+        }
+        return true
+    }
     static func copy(_ text: String) -> Bool {
         let p = NSPasteboard.general
         p.clearContents()
@@ -257,7 +271,7 @@ struct Target: Equatable {
     }
     static func paste(_ text: String, to target: Target) -> Bool {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
-              !IsSecureEventInputEnabled(), !restoring, let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+              !IsSecureEventInputEnabled(), pending == nil, let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
             let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false)
         else { return false }
         let p = NSPasteboard.general
@@ -275,21 +289,13 @@ struct Target: Equatable {
         guard !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
               target.weChatWindow == nil || target.stillFrontmost,
               p.changeCount == version, copy(text) else { return false }
-        let inserted = p.changeCount
-        restoring = true
+        pending = (p.changeCount, original, .now() + 0.45)
         down.setIntegerValueField(.eventSourceUserData, value: Hotkeys.pasteMarker)
         up.setIntegerValueField(.eventSourceUserData, value: Hotkeys.pasteMarker)
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            defer { restoring = false }
-            if p.changeCount == inserted {
-                p.clearContents()
-                if !original.isEmpty { p.writeObjects(original) }
-            }
-        }
         return true
     }
 }

@@ -145,7 +145,7 @@ import Carbon.HIToolbox
         precondition(Target.resolve(word) { fatalError("An existing selection must win") } == word)
         precondition(Target.resolve(Target()) { protected }.blocked)
         func check(_ dest: Target, _ responses: [Target], posts: Int, copy: Bool,
-                   clipboard: Bool = true, reason: String? = nil) async {
+                   clipboard: Bool = true, reason: String? = nil, keep: Bool = false, owned: Bool = true) async {
             let info = model.recordingStart(for: dest)
             let session = Speech(Service(address: ""), info, Settings(), Models())
             model.speech = session
@@ -159,6 +159,12 @@ import Carbon.HIToolbox
                 defer { reads += 1 }
                 return responses[min(reads, responses.count - 1)]
             }
+            var finished: [Bool] = []
+            var noticeStarted: Date?
+            model.finishPaste = { retain in
+                finished.append(retain)
+                return owned
+            }
             model.postPaste = { value, target in
                 precondition(value == text && target == dest)
                 requests += 1
@@ -166,15 +172,20 @@ import Carbon.HIToolbox
             }
             model.receive(Event(Kind: "result", Text: text), session)
             for _ in 0..<200 {
+                if model.pasteNotice && noticeStarted == nil { noticeStarted = Date() }
                 if model.canCopy || model.speech == nil { break }
                 try! await Task.sleep(nanoseconds: 10_000_000)
             }
             precondition(requests == posts && model.canCopy == copy)
+            precondition(finished == (posts > 0 && clipboard ? [keep] : []))
             if let reason { precondition(model.stage == reason) }
             if copy {
                 precondition(model.speech === session && model.result == text)
                 if info.Mode == "dictate" { precondition(model.last == text) }
                 model.cancel()
+            } else if keep {
+                precondition(model.speech == nil && !model.pasteNotice && model.stage == "可能没有插入，已复制到剪贴板")
+                precondition(noticeStarted != nil && Date().timeIntervalSince(noticeStarted!) >= 0.65)
             } else {
                 precondition(model.speech == nil && model.stage == "已插入")
             }
@@ -189,12 +200,12 @@ import Carbon.HIToolbox
         interrupted.windowChanged = true
         precondition(interrupted.atStop(weChat) == Target())
         await check(interrupted, [weChat], posts:0, copy:true)
-        await check(weChat, [weChat], posts:1, copy:true, reason:"已尝试粘贴到微信，请核对")
+        await check(weChat, [weChat], posts:1, copy:false, keep:true)
         await check(weChat, [different], posts:0, copy:true)
         await check(weChat, [protected], posts:0, copy:true)
         await check(weChat, [weChat], posts:1, copy:true, clipboard:false, reason:"无法准备剪贴板")
         await check(word, [weChat], posts:0, copy:true)
-        print("PASS: one WeChat paste, visible result, protected controls and window changes")
+        print("PASS: one WeChat paste, transient notice, protected controls and window changes")
         await check(appCaret, [appCaret,done], posts:1, copy:false)
         await check(caret, [Target()], posts:0, copy:true, reason:"未找到可用的输入框")
         await check(caret, [other], posts:0, copy:true, reason:"输入框、光标或选区已变化")
@@ -202,10 +213,11 @@ import Carbon.HIToolbox
         await check(caret, [protected], posts:0, copy:true)
         await check(object, [object], posts: 0, copy: true)
         await check(mixed, [mixed], posts: 0, copy: true)
-        await check(caret, [caret], posts: 1, copy: true)
-        await check(caret, [caret, other], posts: 1, copy: true)
+        await check(caret, [caret], posts: 1, copy: false, keep:true)
+        await check(caret, [caret, other], posts:1, copy:true, reason:"剪贴板已变化，请核对输入框", keep:true, owned:false)
+        await check(caret, [caret, other], posts: 1, copy: false, keep:true)
         await check(caret, [caret, caret, done], posts: 1, copy: false)
-        await check(word, [word, caret], posts: 1, copy: true)
+        await check(word, [word, caret], posts: 1, copy: false, keep:true)
         await check(word, [word, done], posts: 1, copy: false)
         let long = String(repeating: "长句与换行🦉\n", count: 120)
         let short = CopyLayout(text, expanded: false)

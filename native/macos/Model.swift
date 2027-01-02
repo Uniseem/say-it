@@ -74,6 +74,7 @@ struct Device: Codable {
     @Published var elapsed = ""
     @Published var running = false
     @Published var canRetry = false
+    @Published var pasteNotice = false
     @Published var canCopy = false
     @Published var copied = false
     @Published var canLocal = false
@@ -86,6 +87,8 @@ struct Device: Codable {
     var speech: Speech?, target = Target()
     var readTarget: (Bool) -> Target = Target.current(read:)
     var postPaste: (String, Target) -> Bool = Clipboard.paste
+    var finishPaste: (Bool) -> Bool = Clipboard.finish
+    var checkingPaste = false
     var writeCopy: (String) -> Bool = Clipboard.copy
     var started = Date(), stopped: Date?, noticeUntil = Date.distantPast
     var revision = 0

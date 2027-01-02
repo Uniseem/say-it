@@ -257,8 +257,22 @@ internal sealed partial class Desktop
             case "result":Insert(s,value,false);break;
         }
     }
-    private async void PasteRestore(){await Task.Delay(450);clipboardText(2,"");}
-    private bool Paste(string text){bool ok=clipboardText(0,text)!=0;PasteRestore();return ok;}
+    private int clipboardGeneration;
+    private async void PasteRestore(){
+        int generation=clipboardGeneration;
+        await Task.Delay(450);
+        for(int i=0;i<4;i++){
+            if(generation!=clipboardGeneration || clipboardText(2,"")!=0)return;
+            await Task.Delay(50);
+        }
+        if(generation==clipboardGeneration)clipboardText(3,"");
+    }
+    private bool Paste(string text,bool verify=false){
+        bool ok=clipboardText(0,text)!=0;
+        if(ok)clipboardGeneration++;
+        if(ok && !verify)PasteRestore();
+        return ok;
+    }
     private async void Insert(Session s,string text,bool local){
         if(session!=s||s.Result!=""||string.IsNullOrWhiteSpace(text))return;
         if(local){s.Finish("cancel");confirmed=true;}
@@ -272,19 +286,28 @@ internal sealed partial class Desktop
             box.Select(practiceStart+text.Length,0);
             if(!box.Text.Equals(practiceBefore.Remove(practiceStart,s.Selected.Length).Insert(practiceStart,text))){Fallback(s,true);return;}
         }
-        else if(target!=(s.Editing?2:1)||GetForegroundWindow()==hwnd||focusTarget(2,value,8100)!=target||!Paste(text)){Fallback(s);return;}
+        else if(target!=(s.Editing?2:1)||GetForegroundWindow()==hwnd||focusTarget(2,value,8100)!=target||!Paste(text,true)){Fallback(s);return;}
         else {
             stage.Text=s.Editing?"正在确认替换":"正在确认插入";
             int distance=PasteLength(text);
             bool received=false;
             foreach(int delay in new[]{60,90,150,200}){
                 await Task.Delay(delay);
-                if(s!=session)return;
+                if(s!=session){PasteRestore();return;}
                 int state=focusTarget(3,value,8100,distance);
                 if(state==1){received=true;break;}
                 if(state!=2)break;
             }
-            if(!received){Fallback(s,true);return;}
+            if(!received){
+                if(clipboardText(3,"")==0){Fallback(s,true);return;}
+                if(!confirmed)s.Finish("copy");
+                confirmed=true;
+                Panel(notice:true);
+                await Task.Delay(800);
+                if(s==session)Cancel();
+                return;
+            }
+            PasteRestore();
         }
         if(!confirmed)s.Finish("applied");
         confirmed=true;stage.Text="已插入";Panel();await Task.Delay(650);if(s==session)Cancel();
@@ -388,7 +411,7 @@ internal sealed partial class Desktop
         root.Children.Add(button);
         return root;
     }
-    private void Panel(){
+    private void Panel(bool notice=false){
         if(session is not {} s)return;
         var handle=WindowNative.GetWindowHandle(overlay);
         if(overlay.Content is StackPanel previous){
@@ -401,6 +424,14 @@ internal sealed partial class Desktop
         }
         overlay.AppWindow.IsShownInSwitchers=false;
         SetWindowLongW(handle,-20,GetWindowLongW(handle,-20)|0x08000080);
+        if(notice){
+            var label=Label("可能没有插入，已复制到剪贴板",16);
+            label.HorizontalAlignment=HorizontalAlignment.Center;
+            label.VerticalAlignment=VerticalAlignment.Center;
+            overlay.Content=label;
+            PlacePanel(handle,56);
+            return;
+        }
         if(copy){
             var result=CopyPanel(s);
             overlay.Content=result;
