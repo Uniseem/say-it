@@ -266,10 +266,18 @@ API int initTray(HWND hwnd,Command callback){
     if(!SetWindowSubclass(hwnd,WindowProc,1,0))return 0;
     tray.hWnd=hwnd;tray.uID=1;tray.uCallbackMessage=iconEvent;
     tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;
-    wchar_t exe[MAX_PATH]{};
-    DWORD n=GetModuleFileNameW(nullptr,exe,MAX_PATH);
-    if(n>0 && n<MAX_PATH)ExtractIconExW(exe,0,nullptr,&tray.hIcon,1);
-    if(!tray.hIcon)tray.hIcon=CopyIcon(LoadIconW(nullptr,IDI_APPLICATION));
+    wchar_t exe[32768]{};
+    DWORD n=GetModuleFileNameW(nullptr,exe,32768);
+    if(n>0 && n<32768){
+        std::wstring path(exe,n);
+        path.resize(path.find_last_of(L"\\/")+1);
+        path+=L"SayIt.ico";
+        auto dpi=GetDpiForWindow(hwnd);
+        int side=GetSystemMetricsForDpi(SM_CXSMICON,dpi ? dpi : 96);
+        tray.hIcon=static_cast<HICON>(LoadImageW(nullptr,path.c_str(),IMAGE_ICON,side,side,LR_LOADFROMFILE));
+        if(!tray.hIcon)ExtractIconExW(exe,0,nullptr,&tray.hIcon,1);
+    }
+    if(!tray.hIcon)return 0;
     wcscpy_s(tray.szTip,L"Say It");
     return Shell_NotifyIconW(NIM_ADD,&tray);
 }

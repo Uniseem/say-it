@@ -90,6 +90,27 @@ func TestRevisionsAndBound(t *testing.T) {
 		t.Fatal("wrong revision or capacity")
 	}
 }
+func TestDeploymentHint(t *testing.T) {
+	a := testAPI(t)
+	ts := httptest.NewServer(a)
+	defer ts.Close()
+	c := client.Client{URL: ts.URL}
+	for _, tc := range []struct{ env, want string }{{"", "cli"}, {"compose", "compose"}, {"unknown", "cli"}} {
+		t.Setenv("SAYIT_DEPLOYMENT", tc.env)
+		var status M
+		if err := c.Call(t.Context(), "status", nil, &status); err != nil || status["setup"] != true || status["deployment"] != tc.want {
+			t.Fatal("incorrect first-run deployment hint", err)
+		}
+	}
+	if err := a.set("password", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	var status M
+	if err := c.Call(t.Context(), "status", nil, &status); err != nil || status["setup"] != false || status["deployment"] != nil {
+		t.Fatal("unexpected deployment hint after setup", err)
+	}
+}
+
 func TestSetupAndRevocation(t *testing.T) {
 	a := testAPI(t)
 	ts := httptest.NewServer(a)

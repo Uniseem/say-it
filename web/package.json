@@ -6,7 +6,7 @@
     "test": "tsc --noEmit",
     "build": "tsc --noEmit && vite build --base=./",
     "dev": "vite",
-    "test:ui": "npm run build && node --test tests/console.test.mjs"
+    "test:ui": "npm run build && node --test tests/*.test.mjs"
   },
   "keywords": [],
   "author": "",

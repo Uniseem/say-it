@@ -54,6 +54,7 @@ export async function api<T = unknown>(op: string, data?: unknown): Promise<T> {
   });
   if (res.status === 401 && op !== "login") {
     sessionStorage.removeItem("token");
+    sessionStorage.removeItem("onboarding");
     location.reload();
   }
   const body = await res.json();
@@ -75,6 +76,7 @@ export function styleLabel(settings: Settings, id: string) {
 
 export function leave() {
   sessionStorage.removeItem("token");
+  sessionStorage.removeItem("onboarding");
   location.reload();
 }
 export function errorMessage(e: unknown) {

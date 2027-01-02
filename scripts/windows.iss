@@ -1,4 +1,4 @@
-#define Version "0.1.4"
+#define Version "0.1.5"
 [Setup]
 AppId=Uniseem.SayIt
 AppName=Say It
@@ -22,6 +22,6 @@ RestartApplications=no
 [Files]
 Source: "..\build\windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{userprograms}\Say It"; Filename: "{app}\sayit.exe"; WorkingDir: "{app}"; AppUserModelID: "Uniseem.SayIt"
+Name: "{userprograms}\Say It"; Filename: "{app}\sayit.exe"; WorkingDir: "{app}"; IconFilename: "{app}\SayIt.ico"; AppUserModelID: "Uniseem.SayIt"
 [Run]
 Filename: "{app}\sayit.exe"; Description: "Launch Say It"; Flags: nowait postinstall skipifsilent

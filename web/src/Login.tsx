@@ -1,17 +1,22 @@
+import { Progress, type Method } from "./Setup";
 import { useEffect, useState } from "react";
 import { api, validPassword, errorMessage } from "./api";
 import { Loading, ErrorText, Field, Button } from "./ui";
 
 export default function Login() {
   const [setup, setSetup] = useState<boolean>();
+  const [method, setMethod] = useState<Method>("cli");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   function load() {
     setError("");
-    api<{ setup: boolean }>("status")
-      .then((r) => setSetup(r.setup))
+    api<{ setup: boolean; deployment?: Method }>("status")
+      .then((r) => {
+        setMethod(r.deployment === "compose" ? "compose" : "cli");
+        setSetup(r.setup);
+      })
       .catch(() => setError("无法连接服务，请稍后重试"));
   }
   useEffect(load, []);
@@ -27,6 +32,8 @@ export default function Login() {
         Password: password,
       });
       sessionStorage.setItem("token", result.token);
+      if (setup) sessionStorage.setItem("onboarding", method);
+      else sessionStorage.removeItem("onboarding");
       location.reload();
     } catch (e) {
       setError(errorMessage(e));
@@ -36,10 +43,14 @@ export default function Login() {
   return (
     <main className="auth">
       <section className="block">
-        <div className="inline">
-          <img src="./say-it.png" alt="" width="24" height="24" />
-          <strong>Say It</strong>
-        </div>
+        {setup ? (
+          <Progress method={method} step={0} />
+        ) : (
+          <div className="inline">
+            <img src="./say-it.png" alt="" width="24" height="24" />
+            <strong>Say It</strong>
+          </div>
+        )}
         {setup === undefined ? (
           error ? (
             <>
@@ -53,7 +64,11 @@ export default function Login() {
           <>
             <h1>{setup ? "设置服务密码" : "登录管理后台"}</h1>
             <p className="subtle">
-              {setup ? "桌面端和管理后台共用同一密码。" : location.host}
+              {setup
+                ? method === "compose"
+                  ? "容器已启动。密码和配置保存在 Docker 数据卷中。"
+                  : "服务已启动。密码和配置保存在启动时指定的数据目录中。"
+                : location.host}
             </p>
             <form
               onSubmit={(e) => {
@@ -95,7 +110,13 @@ export default function Login() {
               </Button>
             </form>
             <small>
-              {setup ? location.host : "桌面端和管理后台共用同一密码。"}
+              {setup ? (
+                "桌面端和管理后台共用同一密码。请先设置密码，再开放外部访问。"
+              ) : (
+                <a href="./Say-It-Setup.html" target="_blank" rel="noopener">
+                  查看服务端安装指南 ↗
+                </a>
+              )}
             </small>
           </>
         )}

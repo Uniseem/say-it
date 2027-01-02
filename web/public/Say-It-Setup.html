@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>安装向导 | Say It</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --paper: #fff;
+        --ink: #17171a;
+        --muted: #66666d;
+        --line: #e4e4e8;
+        --panel: #f7f7f9;
+        --tint: #edeefc;
+        --accent: #212127;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #1c1c1c;
+          --ink: #fff;
+          --muted: #b0b0b6;
+          --line: #424247;
+          --panel: #272729;
+          --tint: #373753;
+          --accent: #ededf3;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          14px/1.6 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      main {
+        width: min(960px, 100%);
+        margin: auto;
+        padding: 30px 24px 48px;
+      }
+      header,
+      .row,
+      .tabs,
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header,
+      .row {
+        justify-content: space-between;
+      }
+      header {
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        font-size: 18px;
+        font-weight: 650;
+        gap: 9px;
+      }
+      small,
+      p,
+      header a {
+        color: var(--muted);
+      }
+      h1 {
+        font-size: 28px;
+        letter-spacing: -0.5px;
+        margin: 30px 0 4px;
+      }
+      h2 {
+        font-size: 16px;
+        line-height: 24px;
+        margin: 0;
+      }
+      p {
+        margin: 5px 0;
+      }
+      button,
+      input,
+      .go {
+        font: inherit;
+        border-radius: 10px;
+        padding: 8px 14px;
+        border: 1px solid var(--line);
+        background: var(--paper);
+        color: var(--ink);
+      }
+      button,
+      a {
+        cursor: pointer;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 3px;
+      }
+      button:hover,
+      .go:hover {
+        filter: brightness(0.91);
+      }
+      .tabs {
+        padding: 4px;
+        background: var(--panel);
+        border-radius: 13px;
+        gap: 2px;
+      }
+      .tabs button {
+        border-color: transparent;
+        color: var(--muted);
+        background: none;
+        flex: 1;
+        white-space: nowrap;
+      }
+      .tabs [aria-pressed="true"] {
+        background: var(--paper);
+        color: var(--ink);
+        box-shadow: 0 1px 5px #0001;
+        border-color: var(--line);
+        font-weight: 600;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 300px minmax(0, 1fr);
+        gap: 38px;
+        margin-top: 28px;
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        font-weight: 600;
+      }
+      input {
+        width: 100%;
+        font-weight: 400;
+      }
+      .note {
+        background: var(--tint);
+        padding: 16px;
+        border-radius: 16px;
+      }
+      .note p {
+        color: inherit;
+      }
+      article {
+        min-width: 0;
+      }
+      section {
+        padding-bottom: 20px;
+      }
+      section + section {
+        border-top: 1px solid var(--line);
+        padding-top: 18px;
+      }
+      .num {
+        display: inline-grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        margin-right: 9px;
+        border-radius: 8px;
+        background: var(--tint);
+        font-size: 13px;
+      }
+      .row button {
+        padding: 5px 11px;
+        font-size: 13px;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        background: var(--panel);
+        padding: 16px;
+        border-radius: 14px;
+        font:
+          13px/1.65 ui-monospace,
+          monospace;
+        margin: 12px 0 0;
+      }
+      .go {
+        display: inline-block;
+        text-decoration: none;
+        background: var(--ink);
+        color: var(--paper);
+        margin-top: 14px;
+      }
+      #problem {
+        color: #d65b4b;
+        font-weight: 500;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 740px) {
+        main {
+          padding: 20px 16px;
+        }
+        .layout {
+          grid-template-columns: 1fr;
+          gap: 22px;
+        }
+        .tabs button {
+          padding: 8px;
+        }
+        h1 {
+          font-size: 24px;
+        }
+        .brand {
+          font-size: 16px;
+        }
+        header {
+          flex-wrap: wrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <svg aria-hidden="true" width="28" height="28" viewBox="0 0 16 16">
+            <rect
+              x=".25"
+              y=".25"
+              width="15.5"
+              height="15.5"
+              rx="4.1"
+              fill="#111111"
+            />
+            <path
+              fill="#fff"
+              d="M5.5 5a2.5 2.5 0 0 1 5 0H9a.5.5 0 0 0 0 1h1.5v.75a2.5 2.5 0 0 1-5 0V6H7a.5.5 0 0 0 0-1H5.5Z"
+            />
+            <path
+              fill="#fff"
+              d="M3 7a.65.65 0 0 1 1.3 0 3.7 3.5 0 0 0 7.4 0A.65.65 0 0 1 13 7C13 10 10.4 12.7 6.6 14l1.3-2.2A5 4.8 0 0 1 3 7Z"
+            /></svg
+          >Say It <small>v0.1.5</small>
+        </div>
+        <a
+          href="https://github.com/Uniseem/say-it/releases/tag/v0.1.5"
+          target="_blank"
+          rel="noopener"
+          >查看发行文件 ↗</a
+        >
+      </header>
+      <h1>安装 Say It 服务端</h1>
+      <p>
+        适用于 Linux x86-64。选择安装方式，在服务器终端按顺序执行生成的命令。
+      </p>
+      <div class="layout">
+        <aside>
+          <div class="tabs" role="group" aria-label="安装方式">
+            <button id="docker" aria-pressed="true">Docker Compose</button
+            ><button id="cli" aria-pressed="false">命令行</button>
+          </div>
+          <p id="requires"></p>
+          <label
+            >服务端口<input
+              id="port"
+              type="number"
+              value="27863"
+              min="1024"
+              max="65535"
+              required
+          /></label>
+          <div id="problem" role="alert" hidden>
+            请输入 1024 到 65535 之间的整数。
+          </div>
+          <p id="store"></p>
+          <div class="note">
+            <strong>远程服务器</strong>
+            <p>
+              先在本机建立 SSH 隧道，把命令中的 user@host 换成你的 SSH
+              地址。设好密码后再配置 HTTPS 反向代理。
+            </p>
+            <pre id="ssh"></pre>
+          </div>
+        </aside>
+        <article id="steps">
+          <section>
+            <div class="row">
+              <h2><span class="num">1</span>下载并校验</h2>
+              <button data-copy="download">复制下载命令</button>
+            </div>
+            <p id="files"></p>
+            <pre id="download"></pre>
+          </section>
+          <section>
+            <div class="row">
+              <h2><span class="num">2</span><span id="startTitle"></span></h2>
+              <button data-copy="start">复制启动命令</button>
+            </div>
+            <p id="detail"></p>
+            <pre id="start"></pre>
+          </section>
+          <section>
+            <h2><span class="num">3</span>初始化服务</h2>
+            <p>
+              打开后台，创建服务密码，填写百炼和 DeepSeek
+              密钥。桌面端选择「在线服务」，填写可访问的服务地址和密码。
+            </p>
+            <a class="go" target="_blank" rel="noopener" id="console"
+              >打开管理后台 ↗</a
+            >
+          </section>
+        </article>
+      </div>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let docker = location.hash !== "#cli";
+      function render() {
+        $("docker").setAttribute("aria-pressed", String(docker));
+        $("cli").setAttribute("aria-pressed", String(!docker));
+        $("requires").textContent = docker
+          ? "需要 Docker Engine 和 Compose v2。镜像随发行版下载，导入后可离线启动。"
+          : "直接运行发行包内的程序。无需安装 Docker、Go、Node.js 或 Codex。";
+        $("store").textContent = docker
+          ? "数据保存在 say-it_data 卷。更新前备份数据，不要删除数据卷。"
+          : "数据保存在当前安装目录的 data 文件夹中。重启时沿用这个目录。";
+        const port = $("port").value;
+        const invalid =
+          !/^[1-9]\d{3,4}$/.test(port) ||
+          Number(port) < 1024 ||
+          Number(port) > 65535;
+        $("problem").hidden = !invalid;
+        $("steps").hidden = invalid;
+        $("ssh").hidden = invalid;
+        if (invalid) return;
+        const archive = docker
+          ? "Say-It-Docker-linux-amd64.tar.gz"
+          : "Say-It-Server-linux-amd64.tar.gz";
+        const assets = docker ? [archive, "compose.yaml"] : [archive];
+        $("files").textContent =
+          "若已下载 " +
+          assets.join("、") +
+          " 和 SHA256SUMS，将它们放进同一目录，进入该目录后只需执行最后一行校验。";
+        const commands = [
+          'mkdir -p "$HOME/say-it" && cd "$HOME/say-it"',
+          "url=https://github.com/Uniseem/say-it/releases/download/v0.1.5",
+        ];
+        for (const f of [...assets, "SHA256SUMS"])
+          commands.push('curl -fL --retry 3 "$url/' + f + '" -o ' + f);
+        commands.push(
+          assets
+            .map((f) => 'grep -F "  ' + f + '" SHA256SUMS | sha256sum -c -')
+            .join(" && "),
+        );
+        $("download").textContent = commands.join("\n");
+        $("startTitle").textContent = docker ? "导入镜像并启动" : "解压并启动";
+        $("detail").textContent = docker
+          ? "校验成功后执行。容器会在后台运行。自定义端口可写入 .env，以便下次启动时沿用。"
+          : "校验成功后执行。保持终端打开，按 Ctrl+C 停止服务。";
+        $("start").textContent = docker
+          ? [
+              "docker load -i " + archive,
+              "SAYIT_PORT=" + port + " docker compose up -d --pull never",
+              "docker compose ps",
+            ].join("\n")
+          : [
+              "tar -xzf " + archive,
+              "./say-it-server -listen 127.0.0.1:" + port + " -data ./data",
+            ].join("\n");
+        $("ssh").textContent =
+          "ssh -N -L " + port + ":127.0.0.1:" + port + " user@host";
+        $("console").href = "http://127.0.0.1:" + port + "/";
+        $("console").textContent = "打开管理后台   127.0.0.1:" + port + " ↗";
+      }
+      $("docker").onclick = () => {
+        docker = true;
+        render();
+      };
+      $("cli").onclick = () => {
+        docker = false;
+        render();
+      };
+      $("port").oninput = render;
+      for (const button of document.querySelectorAll("[data-copy]")) {
+        const original = button.textContent;
+        button.onclick = async () => {
+          const pre = $(button.dataset.copy);
+          try {
+            await navigator.clipboard.writeText(pre.textContent);
+            button.textContent = "已复制";
+          } catch {
+            const range = document.createRange();
+            range.selectNodeContents(pre);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            button.textContent = "已选中，请手动复制";
+          }
+          setTimeout(() => (button.textContent = original), 2200);
+        };
+      }
+      render();
+    </script>
+  </body>
+</html>

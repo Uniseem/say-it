@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 
 	"strconv"
 	"strings"
@@ -115,7 +116,15 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	if op == "status" {
 		var s string
-		write(w, 200, M{"setup": !a.get("password", &s)})
+		first := !a.get("password", &s)
+		status := M{"setup": first}
+		if first {
+			status["deployment"] = "cli"
+			if os.Getenv("SAYIT_DEPLOYMENT") == "compose" {
+				status["deployment"] = "compose"
+			}
+		}
+		write(w, 200, status)
 		return
 	}
 	if op == "login" {

@@ -18,7 +18,7 @@ mac: models icons
 	python3 scripts/editor.py
 	mkdir -p "$(APP)/MacOS" "$(APP)/Frameworks" "$(APP)/Resources/models"
 	python3 scripts/codex/bundle.py "$(APP)/Helpers" "$(APP)/Resources"
-	cp build/editor.json build/SayIt.icns "$(APP)/Resources/"
+	cp assets/SayIt-small.svg build/editor.json build/SayIt.icns "$(APP)/Resources/"
 	cp scripts/Info.plist "$(APP)/"
 	cp .runtime/models/*.tzf .runtime/models/*.onnx .runtime/models/*.txt "$(APP)/Resources/models/"
 	cp .runtime/models/libtinyasr.dylib "$(APP)/Frameworks/"

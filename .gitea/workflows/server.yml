@@ -29,11 +29,13 @@ jobs:
           (cd web && npm ci && npm run build)
           mkdir -p build/linux
           echo "$BUILD_SHA" > build/linux/commit.txt
-          echo "0.1.4" > build/linux/version.txt
+          echo "0.1.5" > build/linux/version.txt
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o build/linux/say-it-server ./cmd/server
           python3 scripts/codex/bundle.py build/linux
           build/linux/say-it-server -help
-          tar -czf Say-It-Server-linux-amd64.tar.gz -C build/linux say-it-server codex Codex-LICENSE.txt Codex-NOTICE.txt commit.txt version.txt
+          python3 scripts/qa/deployment.py build/linux/say-it-server
+          cp web/public/Say-It-Setup.html build/linux/
+          tar -czf Say-It-Server-linux-amd64.tar.gz -C build/linux say-it-server codex Codex-LICENSE.txt Codex-NOTICE.txt commit.txt version.txt Say-It-Setup.html
           sha256sum Say-It-Server-linux-amd64.tar.gz > SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -41,4 +43,40 @@ jobs:
           path: |
             Say-It-Server-linux-amd64.tar.gz
             SHA256.txt
+          if-no-files-found: error
+  image:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Uniseem/say-it' }}
+    needs: linux
+    runs-on: bero-images
+    timeout-minutes: 25
+    container:
+      image: docker:29-cli
+    env:
+      BUILD_SHA: ${{ github.sha }}
+      DOCKER_TLS_CERTDIR: /certs
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: '1'
+      DOCKER_CERT_PATH: /certs/client
+    steps:
+      - run: |
+          apk add --no-cache nodejs git bash tar gzip ca-certificates
+          docker compose version || apk add --no-cache docker-cli-compose
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: say-it-server-linux-amd64
+          path: build/upstream
+      - name: Build, export, reload and test the release image
+        shell: bash
+        run: bash scripts/package-image.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: say-it-docker-linux-amd64
+          path: |
+            build/docker/Say-It-Docker-linux-amd64.tar.gz
+            build/docker/compose.yaml
+            build/docker/Say-It-Setup.html
+            build/docker/SHA256.txt
           if-no-files-found: error

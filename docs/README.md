@@ -4,6 +4,10 @@ English · [简体中文](zh/README.md)
 
 See the [project overview](../README.md) for repository status and [AGENTS.md](../AGENTS.md) for contribution and release rules.
 
+## Deployment
+
+- [Server installation](design/deployment.md) covers Docker Compose, the standalone CLI, first login and upgrades.
+
 ## Product design
 
 - [Single-user server and model setup](design/server.md) covers first login, address handling, the Web console and Qwen speech recognition.

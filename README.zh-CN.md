@@ -8,6 +8,10 @@ Say It 是面向 macOS 和 Windows 的开源语音输入应用。同一快捷键
 
 百炼密钥、实时识别模型和文件识别模型必填，默认模型分别为 `qwen-audio-4-asr-streaming` 和 `qwen-audio-4-asr`。本地高级设置和 Web 后台都能修改模型名、百炼实时与文件端点、DeepSeek 模型名及 API 地址。识别端点留空时按地域和工作空间确定。自定义端点需支持相应协议。修改接收密钥的地址后，请重新填写对应密钥。
 
+## 安装服务端
+
+查看[安装教程](docs/zh/design/deployment.md)，或从 [GitHub 发行页](https://github.com/Uniseem/say-it/releases/latest)下载并打开 **Say-It-Setup.html**。向导可生成 Docker Compose 和 Linux 命令行安装命令，默认监听 `127.0.0.1:27863`。Docker 用户请下载同一版的镜像压缩包和 `compose.yaml`，先运行 `docker load` 导入镜像，再启动 Compose。使用本地模式无需部署服务。
+
 ## 运行开发版
 
 安装 Go 1.27.5、Node.js 22.13 或更高版本、npm 和 Make。在仓库根目录执行以下命令。
@@ -17,7 +21,7 @@ make server
 ./build/say-it-server -data .runtime/data
 ```
 
-打开[本机管理后台](http://127.0.0.1:8790)，在开放外部访问前设好实例密码。为两个 ASR 接口配置同一份百炼密钥，再填写一个 DeepSeek Chat Completions 接口地址、模型名和密钥。测试连接使用合成请求，可能产生费用。桌面端只需要服务地址和密码。
+打开[本机管理后台](http://127.0.0.1:27863)，在开放外部访问前设好实例密码。为两个 ASR 接口配置同一份百炼密钥，再填写一个 DeepSeek Chat Completions 接口地址、模型名和密钥。测试连接使用合成请求，可能产生费用。桌面端只需要服务地址和密码。
 
 服务默认只监听本机。可通过 `-listen`、`-cert` 和 `-key` 启用 HTTPS，也可以用 TLS 反向代理转发 HTTP。请保护数据目录和备份。SQLite 中明文保存模型密钥，登录密码只保存 bcrypt 校验值。文本历史包含选区、口述指令和整理结果，默认保留七天。应用只在内存中缓存音频。外部模型服务会收到推理所需的数据，留存方式取决于服务商。
 

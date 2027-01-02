@@ -24,7 +24,7 @@ enum Page: String, Identifiable, CaseIterable {
     }
 }
 struct Device: Codable {
-    var address = "http://127.0.0.1:8790", style = "正式", format = "纯文本", mic = "系统默认"
+    var address = "http://127.0.0.1:27863", style = "正式", format = "纯文本", mic = "系统默认"
     var hold = true, configured = false, startSound = false, endSound = false
     var shortcut = Binding(), paste: Binding?
     var shortcutsPaused: Bool?

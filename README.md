@@ -8,6 +8,10 @@ Choose **Local mode** or **Online service** at first launch. Local mode needs ju
 
 Model Studio requires a key and both model IDs. The defaults are `qwen-audio-4-asr-streaming` and `qwen-audio-4-asr`. Local advanced settings and the Web console accept custom ASR model names and separate streaming and file URLs, plus a DeepSeek model name and API base. Empty ASR URLs use the region and workspace. Custom endpoints must implement the respective protocols. Reenter credentials when changing their destinations.
 
+## Install the server
+
+Start with the [installation guide](docs/design/deployment.md) or open **Say-It-Setup.html** from [GitHub Releases](https://github.com/Uniseem/say-it/releases/latest). The guide generates commands for Docker Compose and the Linux CLI. Both default to `127.0.0.1:27863`. Docker users download the image archive and `compose.yaml` from the same release, then run `docker load` before starting Compose. The desktop app can also run without this service.
+
 ## Run the development build
 
 Install Go 1.27.5, Node.js 22.13 or later with npm, and Make. Run these commands from the repository root.
@@ -17,7 +21,7 @@ make server
 ./build/say-it-server -data .runtime/data
 ```
 
-Open [the local console](http://127.0.0.1:8790) and set the instance password before exposing the service. Configure a Model Studio key for both ASR endpoints and a DeepSeek Chat Completions endpoint, model ID and key. The connection check uses synthetic requests that may incur charges. The desktop needs only the server address and password.
+Open [the local console](http://127.0.0.1:27863) and set the instance password before exposing the service. Configure a Model Studio key for both ASR endpoints and a DeepSeek Chat Completions endpoint, model ID and key. The connection check uses synthetic requests that may incur charges. The desktop needs only the server address and password.
 
 The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for HTTPS, or forward HTTP traffic through a TLS reverse proxy. Protect the data directory and its backups. SQLite stores model credentials in plaintext, a bcrypt password verifier and text history, including selections and spoken instructions. Text expires after seven days by default. The application buffers audio in memory. External providers receive the data needed for inference and have their own retention policies.
 

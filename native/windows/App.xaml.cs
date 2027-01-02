@@ -42,7 +42,7 @@ public partial class App : Application
 
 internal sealed class Device
 {
-    public string Address {get;set;} = "http://127.0.0.1:8790";
+    public string Address {get;set;} = "http://127.0.0.1:27863";
     public string Style {get;set;} = "正式";
     public string Format {get;set;} = "纯文本";
     public string Mic {get;set;} = "系统默认";
@@ -90,7 +90,9 @@ internal sealed partial class Desktop : Window
         Title="Say It";
         SystemBackdrop=new MicaBackdrop();
         hwnd=WindowNative.GetWindowHandle(this);
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory,"SayIt.ico"));
+        var appIcon=Path.Combine(AppContext.BaseDirectory,"SayIt.ico");
+        AppWindow.SetIcon(appIcon);
+        overlay.AppWindow.SetIcon(appIcon);
         scroll.Content=body;
         nav.Content=scroll;
         Content=nav;
@@ -159,7 +161,7 @@ internal sealed partial class Desktop : Window
         if (PasteLength("好🦉\r\n")!=3) throw new InvalidOperationException("Invalid caret distance");
         using var icon = new BinaryReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory,"SayIt.ico")));
         if (icon.ReadUInt32()!=0x10000 || icon.ReadUInt16()<10) throw new InvalidDataException("Missing icon sizes");
-        if (Service.Normalize("localhost：8790/") != "https://localhost:8790") throw new InvalidOperationException("Address normalization");
+        if (Service.Normalize("localhost：27863/") != "https://localhost:27863") throw new InvalidOperationException("Address normalization");
         if (ParseKey(new Device().Shortcut)!=(4u,87) || ParseKey("Ctrl+Shift+,")!=(6u,188))
             throw new InvalidOperationException("Shortcut defaults");
         if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");

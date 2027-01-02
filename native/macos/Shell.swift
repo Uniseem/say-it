@@ -246,7 +246,11 @@ struct Overlay: View {
             floating.contentView = effect
         }
         icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        icon.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Say It")
+        if let mark = Bundle.main.url(forResource:"SayIt-small", withExtension:"svg").flatMap({ NSImage(contentsOf:$0) }) {
+            mark.size = NSSize(width:18, height:18)
+            mark.accessibilityDescription = "Say It"
+            icon.button?.image = mark
+        }
         model.changeWindow = { [weak self] full in self?.size(full) }
         model.panel = { [weak self] show in self?.showPanel(show) }
         model.refreshTray = { [weak self] in self?.menu() }
