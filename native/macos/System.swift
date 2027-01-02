@@ -162,6 +162,16 @@ struct Target: Equatable {
         if weChatWindow != nil || next.weChatWindow != nil { return self == next ? next : Target() }
         return next
     }
+    // QQ exposes its empty contenteditable line as a selected, zero-sized object.
+    // Only collapse the exact empty-editor shape. Real selections keep their range.
+    mutating func normalizeQQPlaceholder(bundle: String?, role: String?, count: Int?, selected: String?,
+                                         size: CGSize?, groupOnly: Bool) {
+        guard bundle == "com.tencent.qq", role == kAXTextAreaRole, start == 0, length == 1,
+              count == 1, selected == "\u{fffc}", size == .zero, groupOnly else { return }
+        length = 0
+        text = ""
+    }
+
     static func current(read: Bool) -> Target {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return Target(blocked: true) }
         func attribute(_ object: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -187,7 +197,8 @@ struct Target: Equatable {
                   ranges.count == 1 else { return nil }
             return decode(ranges[0])
         }
-        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return Target() }
+        guard let foreground = NSWorkspace.shared.frontmostApplication else { return Target() }
+        let front = foreground.processIdentifier
         func inspect(_ el: AXUIElement, fallback: Bool) -> Target {
             if secure(el) { return Target(blocked:true) }
             var pid: pid_t = 0
@@ -201,11 +212,30 @@ struct Target: Equatable {
             guard let r = range(el) else { return Target() }
             guard r.location >= 0, r.length >= 0 else { return Target(blocked:true) }
             var result = Target(pid:pid,identity:CFHash(el),start:r.location,length:r.length)
-            if read && r.length > 0 {
-                guard let text = attribute(el,kAXSelectedTextAttribute) as? String, !text.isEmpty else {
-                    return Target(blocked:true)
+            let candidate = r.location == 0 && r.length == 1 && foreground.bundleIdentifier == "com.tencent.qq"
+            let role = candidate ? attribute(el, kAXRoleAttribute) as? String : nil
+            let count = role == kAXTextAreaRole ? attribute(el, kAXNumberOfCharactersAttribute) as? Int : nil
+            if r.length > 0 && (read || count == 1) {
+                let selected = attribute(el, kAXSelectedTextAttribute) as? String
+                if read {
+                    guard let selected, !selected.isEmpty else { return Target(blocked:true) }
+                    result.text = selected
                 }
-                result.text = text
+                if count == 1, selected == "\u{fffc}", attribute(el, kAXFocusedAttribute) as? Bool == true {
+                    var span = r, bounds: CFTypeRef?
+                    var rect = CGRect.null
+                    if let arg = AXValueCreate(.cfRange, &span),
+                       AXUIElementCopyParameterizedAttributeValue(el, kAXBoundsForRangeParameterizedAttribute as CFString, arg, &bounds) == .success,
+                       let bounds, CFGetTypeID(bounds) == AXValueGetTypeID(),
+                       AXValueGetValue(bounds as! AXValue, .cgRect, &rect),
+                       let children = attribute(el, kAXChildrenAttribute) as? [AXUIElement], children.count == 1 {
+                        let group = children[0]
+                        let groupOnly = attribute(group, kAXRoleAttribute) as? String == kAXGroupRole
+                            && (attribute(group, kAXChildrenAttribute) as? [AXUIElement])?.isEmpty == true
+                        result.normalizeQQPlaceholder(bundle:foreground.bundleIdentifier, role:role, count:count,
+                                                      selected:selected, size:rect.size, groupOnly:groupOnly)
+                    }
+                }
             }
             return result
         }

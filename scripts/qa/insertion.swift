@@ -211,6 +211,26 @@ import Carbon.HIToolbox
         await check(caret, [other], posts:0, copy:true, reason:"输入框、光标或选区已变化")
         await check(caret, [caret], posts:1, copy:true, clipboard:false, reason:"无法准备剪贴板")
         await check(caret, [protected], posts:0, copy:true)
+        func qq(_ bundle: String = "com.tencent.qq", role: String = kAXTextAreaRole, count: Int = 1,
+                value: String = "\u{fffc}", size: CGSize = .zero, emptyGroup: Bool = true,
+                read: Bool = false) -> Target {
+            var dest = Target(pid:7, identity:11, start:0, length:1, text:read ? value : "")
+            dest.normalizeQQPlaceholder(bundle:bundle, role:role, count:count, selected:value,
+                                        size:size, groupOnly:emptyGroup)
+            return dest
+        }
+        let empty = qq(read:true)
+        precondition(empty.length == 0 && empty.text.isEmpty && model.recordingStart(for:empty).Mode == "dictate")
+        let released = empty.atStop(qq())
+        await check(released, [qq(),Target(pid:7,identity:11,start:3)], posts:1, copy:false)
+        await check(released, [qq(),qq()], posts:1, copy:false, keep:true)
+        for actual in [qq("other"),qq(role:kAXTextFieldRole),qq(count:2),qq(value:"字"),
+                       qq(size:CGSize(width:20,height:20)),qq(emptyGroup:false)] {
+            precondition(actual.length == 1)
+            await check(released,[actual],posts:0,copy:true)
+        }
+        precondition(qq(value:"字",read:true).editSelection == "字")
+        print("PASS: QQ empty editor, attachment protection and selection changes")
         await check(object, [object], posts: 0, copy: true)
         await check(mixed, [mixed], posts: 0, copy: true)
         await check(caret, [caret], posts: 1, copy: false, keep:true)
