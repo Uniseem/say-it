@@ -172,7 +172,7 @@ func runAgent(ctx context.Context, cfg models, tool, description, rule string, b
 	}
 	defer func() { cancel(); in.Close(); cmd.Wait() }()
 	send := json.NewEncoder(in).Encode
-	send(M{"id": 1, "method": "initialize", "params": M{"clientInfo": M{"name": "sayit", "version": "0.1.3"}, "capabilities": M{"experimentalApi": true}}})
+	send(M{"id": 1, "method": "initialize", "params": M{"clientInfo": M{"name": "sayit", "version": "0.1.4"}, "capabilities": M{"experimentalApi": true}}})
 	schema := M{"type": "object", "properties": M{"items": M{"type": "array", "items": M{"type": "object", "properties": M{"position": M{"type": "integer"}, "word": M{"type": "string"}}, "required": []string{"position", "word"}, "additionalProperties": false}}}, "required": []string{"items"}, "additionalProperties": false}
 	scan := bufio.NewScanner(out)
 	scan.Buffer(nil, 2<<20)

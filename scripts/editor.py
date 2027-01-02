@@ -12,7 +12,7 @@ item = {"type": "object", "properties": {"position": {"type": "integer"}, "word"
 schema = {"type": "object", "properties": {"items": {"type": "array", "items": item}},
           "required": ["items"], "additionalProperties": False}
 values["agentInit"] = json.dumps({"id": 1, "method": "initialize", "params": {
-    "clientInfo": {"name": "sayit", "version": "0.1.3"}, "capabilities": {"experimentalApi": True}}})
+    "clientInfo": {"name": "sayit", "version": "0.1.4"}, "capabilities": {"experimentalApi": True}}})
 values["agentThread"] = json.dumps({"id": 2, "method": "thread/start", "params": {
     "ephemeral": True, "isolatedDynamicTools": True, "environments": [],
     "baseInstructions": values.pop("reviewPrompt"), "developerInstructions": "Use the provided tool only.",

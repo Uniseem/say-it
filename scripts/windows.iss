@@ -1,4 +1,4 @@
-#define Version "0.1.3"
+#define Version "0.1.4"
 [Setup]
 AppId=Uniseem.SayIt
 AppName=Say It

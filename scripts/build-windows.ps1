@@ -18,6 +18,6 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$vs) { throw 'MSVC x64 is required' }
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-$cmd = 'call "{0}" && cl /nologo /EHsc /std:c++17 /DUNICODE /D_UNICODE /utf-8 /O2 /MT /LD native\windows\System.cpp /Fobuild\System.obj /Febuild\windows\SayItSystem.dll /link /IMPLIB:build\SayItSystem.lib' -f $vcvars
+$cmd = 'call "{0}" && cl /nologo /EHsc /std:c++17 /utf-8 /MT scripts\qa\qq.cpp /Fobuild\qq.obj /Febuild\check-qq.exe && build\check-qq.exe && cl /nologo /EHsc /std:c++17 /DUNICODE /D_UNICODE /utf-8 /O2 /MT /LD native\windows\System.cpp /Fobuild\System.obj /Febuild\windows\SayItSystem.dll /link /IMPLIB:build\SayItSystem.lib' -f $vcvars
 & cmd.exe /d /c $cmd
 exit $LASTEXITCODE

@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 #include <cstring>
+#include <cwchar>
+#include "QQPlaceholder.h"
 #pragma comment(lib,"user32")
 #pragma comment(lib,"ole32")
 #pragma comment(lib,"oleaut32")
@@ -37,6 +39,81 @@ static bool readRange(IUIAutomationElement* el, ComPtr<IUIAutomationTextRange>& 
         SUCCEEDED(pattern->GetSelection(&ranges)) && ranges && SUCCEEDED(ranges->get_Length(&count)) &&
         count==1 && SUCCEEDED(ranges->GetElement(0,&range)) && range;
 }
+
+struct QQEditor {
+    IUIAutomationElement* field;
+    IUIAutomationTextRange* range;
+
+    bool focusedQQ() const {
+        DWORD foreground=0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+        int pid=0;
+        CONTROLTYPEID type=0;
+        BOOL focused=FALSE,enabled=FALSE,hidden=TRUE;
+        if(!foreground || FAILED(field->get_CurrentProcessId(&pid)) || DWORD(pid)!=foreground ||
+           FAILED(field->get_CurrentControlType(&type)) || (type!=UIA_EditControlTypeId && type!=UIA_DocumentControlTypeId) ||
+           FAILED(field->get_CurrentHasKeyboardFocus(&focused)) || !focused ||
+           FAILED(field->get_CurrentIsEnabled(&enabled)) || !enabled ||
+           FAILED(field->get_CurrentIsOffscreen(&hidden)) || hidden)return false;
+        HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,foreground);
+        if(!process)return false;
+        wchar_t path[1024];
+        DWORD size=1024;
+        BOOL found=QueryFullProcessImageNameW(process,0,path,&size);
+        CloseHandle(process);
+        if(!found)return false;
+        auto name=std::wcsrchr(path,L'\\');
+        return name && _wcsicmp(name+1,L"QQ.exe")==0;
+    }
+
+    bool wholeDocument() const {
+        ComPtr<IUIAutomationTextPattern> pattern;
+        ComPtr<IUIAutomationTextRange> document;
+        BOOL equal=FALSE;
+        return SUCCEEDED(field->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&pattern))) && pattern &&
+            SUCCEEDED(pattern->get_DocumentRange(&document)) && document &&
+            SUCCEEDED(range->Compare(document.Get(),&equal)) && equal;
+    }
+
+    bool singleMarker() const {
+        BSTR value=nullptr;
+        if(FAILED(range->GetText(2,&value)) || !value)return false;
+        bool marker=qq::singleMarker(value,SysStringLen(value));
+        SysFreeString(value);
+        return marker;
+    }
+
+    bool noAttachment() const {
+        ComPtr<IUIAutomationElementArray> children;
+        int n=0;
+        if(FAILED(range->GetChildren(&children)) || !children || FAILED(children->get_Length(&n)))return false;
+        if(n==0)return true;
+        ComPtr<IUIAutomationElement> group,child;
+        ComPtr<IUIAutomationTreeWalker> walker;
+        CONTROLTYPEID type=0;
+        return n==1 && SUCCEEDED(children->GetElement(0,&group)) && group &&
+            SUCCEEDED(group->get_CurrentControlType(&type)) && type==UIA_GroupControlTypeId &&
+            SUCCEEDED(automation->get_RawViewWalker(&walker)) && walker &&
+            SUCCEEDED(walker->GetFirstChildElement(group.Get(),&child)) && !child;
+    }
+
+    bool zeroSizeRange() const {
+        SAFEARRAY* bounds=nullptr;
+        if(FAILED(range->GetBoundingRectangles(&bounds)) || !bounds)return false;
+        bool empty=false;
+        if(SafeArrayGetDim(bounds)==1 && SafeArrayGetElemsize(bounds)==sizeof(double)){
+            const auto n=bounds->rgsabound[0].cElements;
+            void* data=nullptr;
+            if(n==0)empty=true;
+            else if(SUCCEEDED(SafeArrayAccessData(bounds,&data))){
+                empty=qq::zeroSize(static_cast<double*>(data),n);
+                SafeArrayUnaccessData(bounds);
+            }
+        }
+        SafeArrayDestroy(bounds);
+        return empty;
+    }
+};
 
 // Anchor one character before the paste. A range at the caret can move with inserted text.
 static void markPaste(IUIAutomationTextRange* range) {
@@ -76,6 +153,17 @@ API int focusTarget(int mode,wchar_t* text,int capacity,int expectedChars) {
     if(!readRange(el.Get(),range)) return 0;
     int ends=0;
     if(FAILED(range->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End,&ends)))return -1;
+    if(ends!=0 && mode!=3){
+        QQEditor editor{el.Get(),range.Get()};
+        if(qq::emptyLine(editor)){
+            // Collapse a private range. Never select text or move the user's caret.
+            ComPtr<IUIAutomationTextRange> caret;
+            if(FAILED(range->Clone(&caret)) || !caret ||
+               FAILED(caret->MoveEndpointByRange(TextPatternRangeEndpoint_End,range.Get(),TextPatternRangeEndpoint_Start)))return 0;
+            range=caret;
+            ends=0;
+        }
+    }
     if(mode==0||mode==1){
         original=el;selected=range;pasteAnchor.Reset();
         if(mode==0&&ends!=0){
