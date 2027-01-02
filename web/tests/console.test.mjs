@@ -40,6 +40,10 @@ test("console workflows with an isolated API", async (t) => {
     models: {
       Region: "cn-beijing",
       Workspace: "",
+      StreamModel: "fixture-stream",
+      FileModel: "fixture-file",
+      StreamURL: "",
+      FileURL: "",
       HasASR: true,
       HasLLM: true,
       Base: "https://example.org",
@@ -85,6 +89,14 @@ test("console workflows with an isolated API", async (t) => {
   await button("测试连接").click();
   for (const result of ["实时识别正常", "文件识别失败", "文字整理正常"])
     await text(result).waitFor();
+  assert.equal(await field("实时识别模型").inputValue(), "fixture-stream");
+  await field("文件识别模型").fill(" ");
+  assert.ok(await button("保存模型").isDisabled());
+  await field("文件识别模型").fill("custom-file");
+  await field("实时端点").fill("wss://example.org/stream");
+  assert.ok(await button("保存模型").isDisabled());
+  await field("百炼 API Key").fill("fixture");
+  assert.ok(await button("保存模型").isEnabled());
   await field("接口地址").fill("https://example.net");
   assert.equal(await text("文件识别失败").count(), 0);
   await page.getByText(/原密钥不会用于新地址/).waitFor();

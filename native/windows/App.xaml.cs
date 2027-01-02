@@ -43,7 +43,7 @@ public partial class App : Application
 internal sealed class Device
 {
     public string Address {get;set;} = "http://127.0.0.1:8790";
-    public string Style {get;set;} = "自然";
+    public string Style {get;set;} = "正式";
     public string Format {get;set;} = "纯文本";
     public string Mic {get;set;} = "系统默认";
     public string Shortcut {get;set;} = "Shift+W";
@@ -52,6 +52,7 @@ internal sealed class Device
     public bool Hold {get;set;} = true;
     public bool StartSound {get;set;}
     public bool EndSound {get;set;}
+    public bool RememberLocal {get;set;}
     public bool Setup {get;set;}
     private static readonly string FilePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Say It","device.json");
     public static Device Load(){
@@ -104,6 +105,7 @@ internal sealed partial class Desktop : Window
         tray=!verify && initTray(hwnd,callback)!=0;
         poll.Tick+=(_,_)=>Tick();
         sync.Tick+=async (_,_)=>{
+            if(api.Local && connected) api.RetryReview();
             if(api.Local||!connected||busy||session!=null||prefDraft!=Pref||page is "同步冲突" or "编辑风格"||nav.XamlRoot?.Content is null)return;
             await Guard(async ()=>{
                 var old=Rev;await api.Refresh();
@@ -115,12 +117,43 @@ internal sealed partial class Desktop : Window
         };
         debounce.Tick+=async (_,_)=>{debounce.Stop();await SavePreference();};
         if (!verify) { sync.Start();poll.Start(); }
-        Go(config.Setup?"登录":"欢迎");
+        if (!verify && config.RememberLocal)
+        {
+            try { EnterLocal(Profile.Load().Models); }
+            catch { Go("本地模式"); Status("请检查本机保存的模型和密钥。",true); }
+        }
+        else Go("欢迎");
+    }
+    private void EnterLocal(Models models)
+    {
+        api.UseLocal(models);
+        connected=true;
+        prefDraft=Pref;
+        if(!api.Styles.Contains(config.Style))config.Style="正式";
+        config.RememberLocal=true;
+        config.Save();
+        AfterConnect();
     }
     // The UI check needs a desktop session. It never registers global hooks.
     internal static void CheckRuntime()
     {
         Providers.Check();
+        LocalAgent.Check();
+        if (new Device().Style!="正式" || !Service.Presets.SequenceEqual(new[]{"正式","自然","简洁","文言文"}))
+            throw new InvalidOperationException("Unexpected style presets");
+        var legacy=JsonSerializer.Deserialize<Models>("{}")!;
+        var local=legacy with {ASRKey="test",LLMKey="test"};
+        local.Validate();
+        if (local.StreamModel!="qwen-audio-4-asr-streaming" || local.FileModel!="qwen-audio-4-asr")
+            throw new InvalidOperationException("Missing ASR defaults");
+        var custom=local with {StreamURL="wss://example.org/live",FileURL="https://example.org/file",Base="https://example.org/chat/completions/"};
+        custom.Validate();
+        if (custom.StreamEndpoint!=custom.StreamURL || custom.FileEndpoint!=custom.FileURL || custom.ChatEndpoint!=custom.Base.TrimEnd('/'))
+            throw new InvalidOperationException("Incorrect model endpoints");
+        foreach (var invalid in new[]{legacy,local with {StreamModel=" "},local with {FileModel=""},local with {LLMKey=""},local with {StreamURL="https://example.org"}}) {
+            try { invalid.Validate(); } catch(InvalidOperationException) { continue; }
+            throw new InvalidOperationException("Invalid model configuration accepted");
+        }
         if (EditSelection("\uFFFC")!="" || EditSelection("A\uFFFC")!="" || EditSelection("字")!="字")
             throw new InvalidOperationException("Invalid selection routing");
         if (PasteLength("好🦉\r\n")!=3) throw new InvalidOperationException("Invalid caret distance");
@@ -237,7 +270,9 @@ internal sealed partial class Desktop : Window
                     Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory,"SayIt.png"))),
                     Width=76,Height=76,Margin=new Thickness(0,28,0,6)});
                 Add(Label("说出来，写下来。",24));Add(Label("在输入框内说话，松开快捷键即可输入。选中文字后说出修改要求。"));
-                Actions(Btn("数据与权限",()=>Go("数据与权限")),Btn("开始设置",()=>Go("登录"),true));break;
+                Row("本地模式","填写两个密钥，本机学习词典",()=>Go("本地模式"));
+                Row("在线服务","连接自托管服务，跨设备同步",()=>Go("登录"));
+                Add(Btn("数据与权限",()=>Go("数据与权限")));break;
             case "登录":
                 var address=Add(new TextBox{Header="服务地址",Text=config.Address,PlaceholderText="https://example.com"});
                 Add(Label("支持域名、IP 地址和自定义端口。首次部署请先在管理后台设置密码。"));
@@ -249,26 +284,48 @@ internal sealed partial class Desktop : Window
                         if(url.StartsWith("http://")&&!await Confirm("继续使用 HTTP？","密码、模型密钥和文字会明文传输。","继续连接"))return;
                         string pwd=password.Password;password.Password="";
                         await api.Login(url,pwd);
-                        connected=true;prefDraft=Pref;config.Address=url;config.Save();
-                        if(!api.Styles.Contains(config.Style))config.Style="自然";
+                        connected=true;prefDraft=Pref;config.Address=url;config.RememberLocal=false;config.Save();
+                        if(!api.Styles.Contains(config.Style))config.Style="正式";
                         AfterConnect();
                     }),true));break;
             case "本地模式":
-                Add(Label("直连模型服务，密钥由 Windows 加密保存。无需登录，不同步历史和词典。"));
+                Add(Label("无需部署 Say It 服务。音频直发百炼，转录文本发给 DeepSeek。密钥由 Windows 加密保存。内置 Codex 每 10 次修改复核一次。"));
                 Models saved;
                 try{saved=Profile.Load().Models;}catch{Status("无法读取本机配置。",true);break;}
-                var asr=Add(new PasswordBox{Header="百炼 API Key",Password=saved.ASRKey});
+                var asr=Add(new PasswordBox{Header="阿里云百炼 API Key（必填）",Password=saved.ASRKey});
+                var llm=Add(new PasswordBox{Header="DeepSeek API Key",Password=saved.LLMKey});
+                var advanced=new StackPanel{Spacing=12};
                 var region=saved.Region;
-                Add(Pick(new[]{"cn-beijing","ap-southeast-1"},region,x=>region=x));
-                var workspace=Add(new TextBox{Header="工作空间 ID（可选）",Text=saved.Workspace});
-                var endpoint=Add(new TextBox{Header="文字模型 API 地址",Text=saved.Base});
-                var modelName=Add(new TextBox{Header="模型名称",Text=saved.Model});
-                var llm=Add(new PasswordBox{Header="文字模型 API Key",Password=saved.LLMKey});
+                advanced.Children.Add(Label("百炼地域"));
+                advanced.Children.Add(Pick(new[]{"cn-beijing","ap-southeast-1"},region,x=>region=x));
+                TextBox Option(string label,string value,string hint="") {
+                    var box=new TextBox{Header=label,Text=value,PlaceholderText=hint};
+                    advanced.Children.Add(box);
+                    return box;
+                }
+                var workspace=Option("工作空间 ID（可选）",saved.Workspace);
+                var streamModel=Option("实时识别模型（必填）",saved.StreamModel);
+                var streamURL=Option("实时端点",saved.StreamURL,"wss，留空使用地域默认值");
+                var fileModel=Option("文件识别模型（必填）",saved.FileModel);
+                var fileURL=Option("文件端点",saved.FileURL,"https，留空使用地域默认值");
+                var modelName=Option("DeepSeek 模型名称",saved.Model);
+                var endpoint=Option("DeepSeek 接口地址",saved.Base);
+                Add(new Expander{Header="高级设置",Content=advanced,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch});
+                bool changedASR=false,changedLLM=false;
+                asr.PasswordChanged+=(_,_)=>changedASR=true;
+                llm.PasswordChanged+=(_,_)=>changedLLM=true;
                 Actions(Btn("返回",()=>Go(connected?"服务与同步":"登录")),Btn("保存并使用",async()=>await Guard(()=>{
-                    api.UseLocal(new Models(asr.Password.Trim(),region,workspace.Text.Trim(),endpoint.Text.Trim(),modelName.Text.Trim(),llm.Password.Trim()));
-                    connected=true;prefDraft=Pref;
-                    if(!api.Styles.Contains(config.Style))config.Style="自然";
-                    AfterConnect();
+                    var next=new Models(asr.Password.Trim(),region,workspace.Text.Trim(),endpoint.Text.Trim(),modelName.Text.Trim(),llm.Password.Trim(),
+                        streamModel.Text.Trim(),fileModel.Text.Trim(),streamURL.Text.Trim(),fileURL.Text.Trim());
+                    if(!changedASR && saved.ASRKey!="" && (next.StreamEndpoint!=saved.StreamEndpoint || next.FileEndpoint!=saved.FileEndpoint)){
+                        asr.Password="";
+                        throw new InvalidOperationException("识别端点已更改，请重新输入百炼密钥。");
+                    }
+                    if(!changedLLM && saved.LLMKey!="" && next.ChatEndpoint!=saved.ChatEndpoint){
+                        llm.Password="";
+                        throw new InvalidOperationException("接口地址已更改，请重新输入 DeepSeek 密钥。");
+                    }
+                    EnterLocal(next);
                     return Task.CompletedTask;
                 }),true));break;
             case "系统访问":
@@ -303,7 +360,7 @@ internal sealed partial class Desktop : Window
                     Add(Label("本地模式    "+api.Device.Models.Model));
                     Row("本机模型","编辑密钥和地址",()=>Go("本地模式"));
                     Row("数据与权限","",()=>Go("数据与权限"));
-                    Add(Btn("连接自托管服务",()=>{if(active)Unbind();connected=false;Go("登录");}));break;
+                    Add(Btn("连接自托管服务",()=>{if(session!=null||busy)return;api.PauseReview();if(active)Unbind();connected=false;config.RememberLocal=false;config.Save();Go("登录");}));break;
                 }
                 Add(Label(config.Address));Add(Label("版本 "+Rev));
                 Row("管理后台","模型和历史记录",()=>Open(config.Address));Row("数据与权限","",()=>Go("数据与权限"));
@@ -311,7 +368,7 @@ internal sealed partial class Desktop : Window
                     if(busy||session!=null||!await Confirm("断开服务连接？","录音快捷键将暂停。","断开连接"))return;
                     if(active)Unbind();connected=false;last="";prefDraft="";
                     try{await api.Call("logout",new{});}catch{}
-                    Go("登录");
+                    Go("欢迎");
                 }));break;
             case "数据与权限":
                 Add(Label("TinyASR 在本机预览。本机将音频直发百炼，将转录与选区直发文字模型。录音仅在本次会话中暂存。"));

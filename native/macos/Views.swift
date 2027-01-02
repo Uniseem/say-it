@@ -58,9 +58,13 @@ struct RootView: View {
     @State private var localEditor = false
     @State private var config = Models()
     @State private var configError = ""
+    @State private var advanced = false
+    @State private var originalModels = Models()
     private func editLocal() {
         do {
             config = try Profile.load().models
+            originalModels = config
+            advanced = false
             configError = ""
             localEditor = true
         } catch {m.message = error.localizedDescription}
@@ -68,28 +72,51 @@ struct RootView: View {
     private var localForm: some View {
         VStack(alignment:.leading,spacing:14) {
             Text("本地模式").font(.title2.bold())
-            Text("本机直连模型服务，密钥保存在钥匙串中。无需登录，不同步历史和词典。").foregroundStyle(.secondary)
+            Text("密钥保存在钥匙串中。音频直发百炼，文字发给 DeepSeek。内置 Codex 每 10 次修改复核一次。").foregroundStyle(.secondary)
             Form {
-                Section("阿里云百炼") {
-                    SecureField("API Key",text:$config.ASRKey)
-                    Picker("地域",selection:$config.Region) {
+                Section("模型密钥") {
+                    SecureField("百炼 API Key（必填）", text: $config.ASRKey)
+                    SecureField("DeepSeek API Key", text: $config.LLMKey)
+                }
+                DisclosureGroup("高级设置", isExpanded: $advanced) {
+                    Picker("百炼地域", selection: $config.Region) {
                         Text("北京").tag("cn-beijing")
                         Text("新加坡").tag("ap-southeast-1")
                     }
-                    TextField("工作空间 ID（可选）",text:$config.Workspace)
+                    TextField("工作空间 ID（可选）", text: $config.Workspace)
+                    TextField("实时识别模型", text: $config.StreamModel)
+                    TextField("实时端点", text: $config.StreamURL, prompt: Text("留空使用百炼默认地址"))
+                    TextField("文件识别模型", text: $config.FileModel)
+                    TextField("文件端点", text: $config.FileURL, prompt: Text("留空使用百炼默认地址"))
+                    TextField("DeepSeek 模型", text: $config.Model)
+                    TextField("DeepSeek API 地址", text: $config.Base)
+                    Text("使用百炼协议的完整识别端点和 DeepSeek 兼容的基础地址。仅填写可信地址。").font(.caption)
                 }
-                Section("文字模型") {
-                    TextField("接口地址",text:$config.Base)
-                    TextField("模型名称",text:$config.Model)
-                    SecureField("API Key",text:$config.LLMKey)
-                }
-            }.formStyle(.grouped).frame(height:324)
+            }.formStyle(.grouped).frame(height: advanced ? 405 : 174)
             if !configError.isEmpty {Text(configError).foregroundStyle(.red)}
             HStack {
                 Spacer()
                 Button("取消") {localEditor=false}
                 Button("保存并使用") {
-                    do {try m.useLocal(config); localEditor=false} catch {configError=error.localizedDescription}
+                    do {
+                        for field in [\Models.ASRKey, \Models.LLMKey, \Models.StreamURL, \Models.FileURL,
+                                      \Models.StreamModel, \Models.FileModel, \Models.Base, \Models.Model, \Models.Workspace] {
+                            config[keyPath: field] = config[keyPath: field].trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                        if (config.streamEndpoint != originalModels.streamEndpoint || config.fileEndpoint != originalModels.fileEndpoint)
+                            && !originalModels.ASRKey.isEmpty && config.ASRKey == originalModels.ASRKey {
+                            config.ASRKey = ""
+                            originalModels.ASRKey = ""
+                            throw ServiceError.message("识别端点已变更，请重新填写百炼密钥。")
+                        }
+                        if config.chatEndpoint != originalModels.chatEndpoint && !originalModels.LLMKey.isEmpty && config.LLMKey == originalModels.LLMKey {
+                            config.LLMKey = ""
+                            originalModels.LLMKey = ""
+                            throw ServiceError.message("文字模型端点已变更，请重新填写 DeepSeek 密钥。")
+                        }
+                        try m.useLocal(config)
+                        localEditor = false
+                    } catch { configError = error.localizedDescription }
                 }.buttonStyle(.borderedProminent)
             }
         }.padding(22).frame(width:480)
@@ -163,7 +190,7 @@ struct RootView: View {
                 .font(.callout).padding(10).background(.regularMaterial)
             }
         }
-        .sheet(isPresented:$localEditor,onDismiss:{config=Models()}) {localForm}
+        .sheet(isPresented:$localEditor,onDismiss:{config=Models();originalModels=Models()}) {localForm}
         .sheet(isPresented: $showPrivacy) { privacy }
         .sheet(isPresented: $editingWord) { wordEditor }
         .sheet(isPresented: $editingStyle) { styleEditor }
@@ -204,7 +231,20 @@ struct RootView: View {
                     Text("说出来，写下来。").font(.largeTitle.bold())
                     Text("在输入框里说话，松开快捷键即可输入。\n选中一段文字，再说出你想怎么改。").multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
-                    Button("开始设置") { m.setup = 1 }.buttonStyle(.borderedProminent).controlSize(.large)
+                    HStack(spacing: 14) {
+                        Button { editLocal() } label: {
+                            VStack(spacing:6) {
+                                Label("本地模式",systemImage:"desktopcomputer").font(.headline)
+                                Text("填写两个密钥，本机学习词典").font(.caption)
+                            }.frame(maxWidth:.infinity).padding(.vertical,10)
+                        }
+                        Button { m.setup = 1 } label: {
+                            VStack(spacing:6) {
+                                Label("在线服务",systemImage:"icloud").font(.headline)
+                                Text("连接自托管服务，跨设备同步").font(.caption)
+                            }.frame(maxWidth:.infinity).padding(.vertical,10)
+                        }
+                    }.buttonStyle(.bordered).controlSize(.large)
                     Button("了解数据与权限") { showPrivacy = true }.buttonStyle(.link)
                 }.frame(maxWidth: .infinity)
             } else if m.setup == 1 {
@@ -479,14 +519,14 @@ struct RootView: View {
     var styles: some View {
         Form {
             Section("预设") {
-                ForEach(["自然", "正式", "简洁", "结构化"], id: \.self) { s in
+                ForEach(Settings.presets, id: \.self) { s in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(s)
                             Text(
                                 [
                                     "自然": "保持语气和句式，去掉无意义的口头词。", "正式": "表达更正式，保留原意。", "简洁": "删除重复内容。",
-                                    "结构化": "按段落和列表组织要点。",
+                                    "文言文": "以简明文言表达原意，保留人名、数字和术语。",
                                 ][s] ?? ""
                             ).foregroundStyle(.secondary)
                         }
@@ -499,10 +539,10 @@ struct RootView: View {
                 ForEach((m.settings.Styles ?? [:]).keys.sorted(), id: \.self) { k in
                     if let v = m.settings.Styles?[k] {
                         HStack {
-                            Text(v.Name)
+                            Text(Settings.customLabel(v.Name))
                             Spacer()
                             Button("编辑") { editStyle(k) }
-                            Button("使用") { m.device.style = v.Name }
+                            Button("使用") { m.device.style = Settings.customLabel(v.Name) }
                         }
                     }
                 }
@@ -537,7 +577,7 @@ struct RootView: View {
                     styles[styleKey ?? UUID().uuidString] = Style(Name: n, Instruction: instruction)
                     next.Styles = styles
                     m.save(next) {
-                        m.device.style = n
+                        m.device.style = Settings.customLabel(n)
                         editingStyle = false
                     }
                 }.buttonStyle(.borderedProminent).disabled(
@@ -620,7 +660,8 @@ struct RootView: View {
             HStack {
                 Text("\(terms.count) / 200 个词条").font(.headline)
                 Spacer()
-                if !m.localMode { Button("学习记录") { m.review() } }
+                if m.localMode { Button("检查学习进度") { m.startReview(retry:true) } }
+                else { Button("学习记录") { m.review() } }
             }
             ProgressView(value: Double(terms.count), total: 200)
             if !m.agent.isEmpty { Text(m.agent).foregroundStyle(.secondary) }
@@ -671,7 +712,7 @@ struct RootView: View {
             if duplicate || value.unicodeScalars.count > 100 {
                 Text(duplicate ? "词条已存在。" : "每个词条最多 100 个字符。").foregroundStyle(.red)
             }
-            if (m.settings.Terms ?? []).count >= 200 { Text(m.localMode ? "本地词典已满，请先移除词条。" : "超过上限会自动压缩词典，手动词条也参与。") }
+            if (m.settings.Terms ?? []).count >= 200 { Text("超过上限会自动压缩词典，手动词条也参与。") }
             HStack {
                 if let term = original {
                     Button(term.Enabled ? "停用" : "启用") {

@@ -180,21 +180,27 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data, err = list[Settings](a.store, "SELECT body FROM versions ORDER BY rev DESC LIMIT 80")
 	case "GET models":
 		c := a.models()
-		data = M{"Region": c.Region, "Workspace": c.Workspace, "Base": c.Base, "Model": c.Model, "HasASR": c.ASRKey != "", "HasLLM": c.LLMKey != "", "Agent": a.agentStatus}
+		data = M{"Region": c.Region, "Workspace": c.Workspace, "StreamModel": c.StreamModel, "FileModel": c.FileModel, "StreamURL": c.StreamURL, "FileURL": c.FileURL, "Base": c.Base, "Model": c.Model, "HasASR": c.ASRKey != "", "HasLLM": c.LLMKey != "", "Agent": a.agentStatus}
 	case "POST models", "POST check":
-		var v models
+		old := a.models()
+		v := models{StreamModel: old.StreamModel, FileModel: old.FileModel, StreamURL: old.StreamURL, FileURL: old.FileURL}
 		if !load(&v) {
 			return
 		}
-		old := a.models()
-		if v.ASRKey == "" {
+		v.normalize()
+		before, after := old.recognizer(), v.recognizer()
+		if v.ASRKey == "" && before.StreamURL == after.StreamURL && before.FileURL == after.FileURL {
 			v.ASRKey = old.ASRKey
 		}
 		if v.LLMKey == "" && v.Base == old.Base {
 			v.LLMKey = old.LLMKey
 		}
+		if u, err := url.Parse(v.Base); err == nil && strings.EqualFold(u.Hostname(), "api.deepseek.com") && v.LLMKey == "" {
+			fail(w, 400, "请填写 DeepSeek API Key。")
+			return
+		}
 		if !validModels(v) || v.ASRKey == "" {
-			fail(w, 400, "请核对百炼密钥、地域、工作空间和 LLM 地址")
+			fail(w, 400, "请填写百炼密钥、两个识别模型名称，并检查地域、工作空间和接口地址。更改识别端点后需重新输入密钥。")
 			return
 		}
 		if op == "models" {
@@ -203,7 +209,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			unlock()
 			ctx, stop := context.WithTimeout(r.Context(), 30*time.Second)
 			defer stop()
-			q := asr.New(asr.Config{Key: v.ASRKey, Region: v.Region, Workspace: v.Workspace})
+			q := v.recognizer()
 			ch := make(chan []byte, 1)
 			ch <- make([]byte, asr.Second)
 			close(ch)

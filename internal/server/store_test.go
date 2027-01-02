@@ -108,12 +108,33 @@ func TestSetupAndRevocation(t *testing.T) {
 	if c.Call(ctx, "login", init, nil) == nil {
 		t.Fatal("initialized twice")
 	}
-	if e := c.Call(ctx, "models", models{Region: "cn-beijing", ASRKey: "synthetic-asr", LLMKey: "synthetic-llm", Base: "http://localhost", Model: "editor"}, nil); e != nil {
+	if e := c.Call(ctx, "models", models{StreamModel: asr.DefaultStreamModel, FileModel: asr.DefaultFileModel, Region: "cn-beijing", ASRKey: "synthetic-asr", LLMKey: "synthetic-llm", Base: "http://localhost", Model: "editor"}, nil); e != nil {
 		t.Fatal(e)
 	}
 	var public M
 	if e := c.Call(ctx, "models", nil, &public); e != nil || strings.Contains(encode(public), "synthetic") {
 		t.Fatal("unexpected public config")
+	}
+	cfg := a.models()
+	cfg.ASRKey = ""
+	cfg.StreamURL = "wss://example.org/asr"
+	if c.Call(ctx, "models", cfg, nil) == nil {
+		t.Fatal("sent saved key to a changed target")
+	}
+	cfg.ASRKey = "synthetic-asr"
+	cfg.StreamModel = " "
+	if c.Call(ctx, "models", cfg, nil) == nil {
+		t.Fatal("accepted empty stream model")
+	}
+	cfg.StreamModel, cfg.FileModel = "live-alias", "fallback-alias"
+	cfg.FileURL = "https://example.org/file"
+	cfg.Base = "https://example.org/v1/chat/completions/"
+	if err := c.Call(ctx, "models", cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Base = "https://example.org/v1"
+	if a.models() != cfg {
+		t.Fatal("incomplete model configuration")
 	}
 	if e := c.Call(ctx, "logout", M{}, nil); e != nil {
 		t.Fatal(e)

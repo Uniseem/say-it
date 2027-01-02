@@ -24,19 +24,21 @@ import (
 )
 
 const (
-	Second  = 32000
-	Max     = 300 * Second
-	Segment = 50 * Second
-	model   = "qwen-audio-4-asr"
+	Second             = 32000
+	Max                = 300 * Second
+	Segment            = 50 * Second
+	DefaultFileModel   = "qwen-audio-4-asr"
+	DefaultStreamModel = DefaultFileModel + "-streaming"
 )
 
 type M = map[string]any
 type Config struct {
-	Key       string
-	Region    string
-	Workspace string
+	StreamModel, FileModel, StreamURL, FileURL string
+	Key                                        string
+	Region                                     string
+	Workspace                                  string
 }
-type Qwen struct{ StreamURL, FileURL, Key string }
+type Qwen struct{ Config }
 
 func New(c Config) Qwen {
 	host := "dashscope.aliyuncs.com"
@@ -46,7 +48,19 @@ func New(c Config) Qwen {
 	if c.Workspace != "" {
 		host = c.Workspace + "." + c.Region + ".maas.aliyuncs.com"
 	}
-	return Qwen{"wss://" + host + "/api-ws/v1/inference", "https://" + host + "/api/v1/services/aigc/multimodal-generation/generation", c.Key}
+	if c.StreamURL == "" {
+		c.StreamURL = "wss://" + host + "/api-ws/v1/inference"
+	}
+	if c.FileURL == "" {
+		c.FileURL = "https://" + host + "/api/v1/services/aigc/multimodal-generation/generation"
+	}
+	if c.StreamModel == "" {
+		c.StreamModel = DefaultStreamModel
+	}
+	if c.FileModel == "" {
+		c.FileModel = DefaultFileModel
+	}
+	return Qwen{c}
 }
 
 type ProviderStatus int
@@ -81,6 +95,9 @@ func providerError(status int, body io.Reader) error {
 var HTTP = &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func Events(ctx context.Context, url, key string, payload []byte, fn func([]byte) error) error {
+	return events(ctx, url, key, payload, strings.Contains(url, "/multimodal-generation/"), fn)
+}
+func events(ctx context.Context, url, key string, payload []byte, audio bool, fn func([]byte) error) error {
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -90,7 +107,7 @@ func Events(ctx context.Context, url, key string, payload []byte, fn func([]byte
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	if strings.Contains(url, "/multimodal-generation/") {
+	if audio {
 		req.Header.Set("X-DashScope-SSE", "enable")
 	}
 	resp, err := HTTP.Do(req)
@@ -224,12 +241,12 @@ func (q Qwen) filePart(ctx context.Context, part []byte, out string, update Upda
 		return "", err
 	}
 	uri := "data:audio/flac;base64," + base64.StdEncoding.EncodeToString(encoded)
-	b, _ := json.Marshal(M{"model": model, "input": M{"messages": []M{{"role": "user", "content": []M{{"type": "input_audio", "input_audio": M{"data": uri}}}}}}, "parameters": M{"format": "flac", "sample_rate": "16000"}})
+	b, _ := json.Marshal(M{"model": q.FileModel, "input": M{"messages": []M{{"role": "user", "content": []M{{"type": "input_audio", "input_audio": M{"data": uri}}}}}}, "parameters": M{"format": "flac", "sample_rate": "16000"}})
 	if len(b) > 10_000_000 {
 		return "", errors.New("file too large")
 	}
 	var last string
-	err = Events(ctx, q.FileURL, q.Key, b, func(data []byte) error {
+	err = events(ctx, q.FileURL, q.Key, b, true, func(data []byte) error {
 		var ev struct {
 			Text, Code string
 			Output     struct{ Text string }
@@ -297,7 +314,7 @@ type event struct {
 func (q Qwen) Stream(ctx context.Context, frames <-chan []byte, update Update) (string, error) {
 	dial, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(dial, q.StreamURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + q.Key}}})
+	ws, _, err := websocket.Dial(dial, q.StreamURL, &websocket.DialOptions{HTTPClient: HTTP, HTTPHeader: http.Header{"Authorization": {"Bearer " + q.Key}}})
 	if err != nil {
 		return "", err
 	}
@@ -306,7 +323,7 @@ func (q Qwen) Stream(ctx context.Context, frames <-chan []byte, update Update) (
 	action := func(name string, p M) M {
 		return M{"header": M{"action": name, "task_id": strings.ReplaceAll(id, "-", ""), "streaming": "duplex"}, "payload": p}
 	}
-	err = wsjson.Write(dial, ws, action("run-task", M{"task_group": "audio", "task": "asr", "function": "recognition", "model": model + "-streaming", "parameters": M{"format": "pcm", "sample_rate": 16000}, "input": M{}}))
+	err = wsjson.Write(dial, ws, action("run-task", M{"task_group": "audio", "task": "asr", "function": "recognition", "model": q.StreamModel, "parameters": M{"format": "pcm", "sample_rate": 16000}, "input": M{}}))
 	if err != nil {
 		return "", err
 	}

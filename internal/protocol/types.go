@@ -25,7 +25,7 @@ type Settings struct {
 	Device                string
 }
 
-var Presets = map[string]string{"自然": "Retain word choice, intent, uncertainty and tone. Remove only meaningless fillers and accidental repetitions.", "正式": "Use professional written language without changing certainty.", "简洁": "Remove redundancy and preserve every essential detail.", "结构化": "Organize ideas into paragraphs or lists. Add no claims."}
+var Presets = map[string]string{"正式": "Write in polished professional language. Replace casual expressions and conversational particles with precise written phrasing. Preserve the speaker’s intent, requests and degree of certainty.", "自然": "Retain word choice, intent, uncertainty and tone. Remove only meaningless fillers and accidental repetitions.", "简洁": "Condense speech into the shortest clear phrasing that preserves every material detail. Remove repetition, empty framing and redundant subjects.", "文言文": "Render Chinese in clear, concise Classical Chinese (文言文) with idiomatic syntax and modern punctuation. Keep modern time expressions exactly as given, such as 下午3点. Preserve intent, uncertainty, proper names, numbers, technical terms, quotations and code. Keep non-Chinese passages in their original language. Never invent historical details, allusions or honorifics. Use Classical Chinese syntax throughout the Chinese text. For example, “如果来不及，明天也可以” becomes “若不及，明日亦可”。"}
 
 type Start struct {
 	ID, Mode, Selection, Style, Format string

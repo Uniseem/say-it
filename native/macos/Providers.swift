@@ -8,13 +8,53 @@ struct Models: Codable, Equatable {
         if !Workspace.isEmpty { return "\(Workspace).\(Region).maas.aliyuncs.com" }
         return Region == "cn-beijing" ? "dashscope.aliyuncs.com" : "dashscope-intl.aliyuncs.com"
     }
+    var StreamModel = "qwen-audio-4-asr-streaming", FileModel = "qwen-audio-4-asr"
+    var StreamURL = "", FileURL = ""
+    var streamEndpoint: String { StreamURL.isEmpty ? "wss://"+host+"/api-ws/v1/inference" : StreamURL }
+    var fileEndpoint: String { FileURL.isEmpty ? "https://"+host+"/api/v1/services/aigc/multimodal-generation/generation" : FileURL }
+    var chatEndpoint: String {
+        let base = Base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return base.hasSuffix("/chat/completions") ? base : base+"/chat/completions"
+    }
     func validate() throws {
-        guard !ASRKey.isEmpty, ["cn-beijing","ap-southeast-1"].contains(Region),
+        func endpoint(_ raw: String, _ schemes: [String]) -> Bool {
+            guard !raw.contains(where: { $0.isWhitespace }),
+                  let u = URLComponents(string: raw), let h = u.host, !h.isEmpty,
+                  schemes.contains(u.scheme ?? ""), u.user == nil, u.password == nil,
+                  u.fragment == nil, u.query == nil, (1...65535).contains(u.port ?? 443) else { return false }
+            return true
+        }
+        guard [ASRKey, StreamModel, FileModel].allSatisfy({ !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }) else {
+            throw ServiceError.message("请填写百炼密钥、实时模型和文件模型名称。")
+        }
+        guard ["cn-beijing","ap-southeast-1"].contains(Region),
               Workspace.range(of: "^[a-zA-Z0-9-]{0,64}$", options: .regularExpression) != nil,
-              let u = URLComponents(string: Base), let h = u.host, !h.isEmpty,
-              ["https","http"].contains(u.scheme ?? ""), u.user == nil, u.password == nil,
-              u.fragment == nil, u.query == nil, !Model.isEmpty
-        else { throw ServiceError.message("请检查百炼密钥、工作空间、文字模型和接口地址。") }
+              endpoint(streamEndpoint, ["wss","ws"]), endpoint(fileEndpoint, ["https","http"])
+        else { throw ServiceError.message("请检查百炼工作空间和识别端点，实时端点使用 wss，文件端点使用 https。") }
+        guard endpoint(Base, ["https","http"]), !Model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            throw ServiceError.message("请检查 DeepSeek 接口地址和模型名称。")
+        }
+        if URL(string:Base)?.host?.lowercased() == "api.deepseek.com" && LLMKey.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            throw ServiceError.message("请填写 DeepSeek API Key。")
+        }
+    }
+}
+
+// Profiles and servers predating configurable ASR omit these fields.
+extension Models {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ASRKey = try c.decodeIfPresent(String.self, forKey:.ASRKey) ?? ASRKey
+        LLMKey = try c.decodeIfPresent(String.self, forKey:.LLMKey) ?? LLMKey
+        Region = try c.decodeIfPresent(String.self, forKey:.Region) ?? Region
+        Workspace = try c.decodeIfPresent(String.self, forKey:.Workspace) ?? Workspace
+        Base = try c.decodeIfPresent(String.self, forKey:.Base) ?? Base
+        Model = try c.decodeIfPresent(String.self, forKey:.Model) ?? Model
+        StreamModel = try c.decodeIfPresent(String.self, forKey:.StreamModel) ?? StreamModel
+        FileModel = try c.decodeIfPresent(String.self, forKey:.FileModel) ?? FileModel
+        StreamURL = try c.decodeIfPresent(String.self, forKey:.StreamURL) ?? StreamURL
+        FileURL = try c.decodeIfPresent(String.self, forKey:.FileURL) ?? FileURL
     }
 }
 
@@ -22,6 +62,7 @@ struct Profile: Codable {
     var models = Models()
     var settings = Settings()
     var pendingTerms = false
+    var edits: [LocalEdit]?
     static var query: [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,kSecAttrAccount as String:"desktop",kSecAttrService as String:"cc.uniseem.sayit.models"]
     }
@@ -62,7 +103,11 @@ extension Service {
             next = try await read("device",JSONEncoder().encode(merge))
         } else { next = remote }
         let settings: Settings = try await read("settings")
-        return Profile(models:next.Models, settings:settings)
+        var merged = profile
+        merged.replaceModels(next.Models)
+        merged.settings = settings
+        merged.pendingTerms = false
+        return merged
     }
 }
 
@@ -124,8 +169,8 @@ struct Providers {
     }
 
     func realtime(_ frames:AsyncStream<Data>,update:@escaping @Sendable (String,Bool) async->Void) async throws -> String {
-        let endpoint=loopback.map{"ws"+$0.dropFirst(4)} ?? "wss://"+c.host
-        let req=try request(endpoint+"/api-ws/v1/inference",c.ASRKey)
+        let endpoint=loopback.map{"ws"+$0.dropFirst(4)+"/api-ws/v1/inference"} ?? c.streamEndpoint
+        let req=try request(endpoint,c.ASRKey)
         let ws=Service.session.webSocketTask(with:req)
         let id=UUID().uuidString.replacingOccurrences(of:"-",with:"")
         func message(_ action:String,_ payload:JSON)throws->URLSessionWebSocketTask.Message{
@@ -147,7 +192,7 @@ struct Providers {
         ws.resume()
         defer {ws.cancel(with:.goingAway,reason:nil)}
         return try await withTaskCancellationHandler(operation:{
-            try await ws.send(message("run-task",["task_group":"audio","task":"asr","function":"recognition","model":"qwen-audio-4-asr-streaming","parameters":["format":"pcm","sample_rate":16000],"input":JSON()]))
+            try await ws.send(message("run-task",["task_group":"audio","task":"asr","function":"recognition","model":c.StreamModel,"parameters":["format":"pcm","sample_rate":16000],"input":JSON()]))
             guard try await next().0=="task-started" else {throw InputFailure.incomplete}
             let sender=Task {
                 do {
@@ -178,7 +223,7 @@ struct Providers {
     }
 
     func recover(_ pcm:Data,update:@escaping @Sendable (String,Bool)async->Void) async throws -> String{
-        let url=(loopback ?? "https://"+c.host)+"/api/v1/services/aigc/multimodal-generation/generation"
+        let url=loopback.map{$0+"/api/v1/services/aigc/multimodal-generation/generation"} ?? c.fileEndpoint
         var result=""
         func part(_ input:Data,_ limit:Int,_ retry:Bool)async throws{
             var offset=0
@@ -193,7 +238,7 @@ struct Providers {
                 guard n>0 else{throw InputFailure.incomplete}
                 encoded.count=Int(n)
                 let content:JSON=["type":"input_audio","input_audio":["data":"data:audio/flac;base64,"+encoded.base64EncodedString()]]
-                let body:JSON=["model":"qwen-audio-4-asr","parameters":["format":"flac","sample_rate":"16000"],"input":["messages":[["role":"user","content":[content]]]]]
+                let body:JSON=["model":c.FileModel,"parameters":["format":"flac","sample_rate":"16000"],"input":["messages":[["role":"user","content":[content]]]]]
                 var last=""
                 do{
                     try await events(url,c.ASRKey,body,audio:true){v in
@@ -221,7 +266,9 @@ extension Providers {
         let p = Self.prompts
         guard p["dictate"] != nil else { throw ServiceError.message("缺少文字整理配置。") }
         let words = (v.Terms ?? []).filter(\.Enabled).map(\.Word)
-        var input: JSON = ["style":p[s.Style] ?? v.Styles?[s.Style]?.Instruction ?? p["自然"]!,
+        let id = s.Style == "custom:文言文" ? "文言文" : s.Style
+        let instruction = Settings.presets.contains(s.Style) ? p[s.Style] : v.Styles?[id]?.Instruction
+        var input: JSON = ["style":instruction ?? p["正式"]!,
                            "format":s.Format,"dictionary":words,"preferences":v.Preferences]
         var system = p["plainPrompt"]! + p["basePrompt"]!
         var segmented = false
@@ -253,12 +300,15 @@ extension Providers {
             }
             if !words.isEmpty { system += " Use dictionary spellings for plausible sound-alikes only. Never insert unspoken terms." }
         }
+        if s.Mode == "dictate", Settings.presets.contains(s.Style) {
+            reminder += " " + p["stylePrompt"]! + p[s.Style]!
+        }
         let content = String(decoding:try JSONSerialization.data(withJSONObject:input),as:UTF8.self) + reminder
         var body: JSON = ["model":c.Model,"stream":true,"temperature":0,
             "messages":[["role":"system","content":system],["role":"user","content":content]]]
-        if c.Model.lowercased().hasPrefix("qwen") || c.Base.hasPrefix("https://dashscope.aliyuncs.com/") {
+        if c.Base.hasPrefix("https://dashscope.aliyuncs.com/") {
             body["enable_thinking"] = false
-        } else if c.Model.lowercased().hasPrefix("deepseek-") { body["thinking"] = ["type":"disabled"] }
+        } else { body["thinking"] = ["type":"disabled"] }
         var draft = "", done = false
         func join() -> String? {
             if !segmented { return draft }
@@ -267,8 +317,7 @@ extension Providers {
             if text.hasPrefix("[[REVISE]]") { return String(text.dropFirst(10).drop(while: \.isNewline)) }
             return nil
         }
-        let base = c.Base.trimmingCharacters(in:CharacterSet(charactersIn:"/"))
-        try await events(base+"/chat/completions",c.LLMKey,body) { value in
+        try await events(c.chatEndpoint,c.LLMKey,body) { value in
             guard let choice=(value["choices"] as? [JSON])?.first else {return}
             if choice["finish_reason"] as? String == "stop" {done=true}
             let delta=(choice["delta"] ?? choice["message"]) as? JSON

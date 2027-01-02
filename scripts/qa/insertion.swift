@@ -89,6 +89,40 @@ import Carbon.HIToolbox
     static func main() async {
         _ = NSApplication.shared
         try! shortcuts()
+        precondition(Device().style == "正式" && Settings.presets == ["正式","自然","简洁","文言文"])
+        let styles = Settings(Styles:["id":Style(Name:"文言文",Instruction:"custom")])
+        precondition(styles.key("文言文（自定义）") == "id" && styles.key("文言文") == "文言文")
+        var local = try! JSONDecoder().decode(Models.self,from:Data("{}".utf8))
+        precondition(local.StreamModel == "qwen-audio-4-asr-streaming" && local.FileModel == "qwen-audio-4-asr")
+        precondition((try? local.validate()) == nil)
+        local.ASRKey = "fixture"
+        local.LLMKey = "fixture"
+        try! local.validate()
+        local.StreamModel = " "
+        precondition((try? local.validate()) == nil)
+        precondition(LocalEdit("dictate","applied","a","b","c") == nil && LocalEdit("edit","copy","a","b","c") == nil)
+        let row = LocalEdit("edit","applied","Git tea","拼成 G I T E A","Gitea")!
+        let batch = Array(repeating:row,count:10)
+        let valid = Spelling(position:1, word:"Gitea")
+        let proposals = [valid,valid,Spelling(position:0, word:"Gitea"),Spelling(position:2,word:"absent")]
+        let learned = LocalAgent.apply(proposals,to:[Term(Word:"Gitea",Enabled:false)],batch:batch)
+        precondition(learned.count == 1 && learned[0].Count == 1 && !learned[0].Enabled)
+        precondition(LocalAgent.apply(proposals,to:[],batch:Array(batch.prefix(9))).isEmpty)
+        precondition(LocalAgent.compact((0...200).map {Term(Word:String($0))}).count == 200)
+        print("PASS: local profiles, styles, eligibility, learning and dictionary limit")
+        if let base = ProcessInfo.processInfo.environment["SAYIT_TEST_AGENT_BASE"] {
+            let path = URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("Say It.app/Contents")
+            let prompts = try! JSONDecoder().decode([String:String].self,from:Data(contentsOf:path.appendingPathComponent("Resources/editor.json")))
+            let plain = LocalEdit("edit","applied","你好","翻译成英文","Hello")!
+            let sample = [row] + Array(repeating:plain,count:9)
+            let cfg = Models(ASRKey:"fixture",Base:base,LLMKey:ProcessInfo.processInfo.environment["SAYIT_TEST_AGENT_KEY"] ?? "fixture")
+            do {
+                let proposals = try await LocalAgent.review(sample,models:cfg,binary:path.appendingPathComponent("Helpers/codex"),prompts:prompts)
+                let result = LocalAgent.apply(proposals,to:[],batch:sample)
+                guard result.map(\.Word) == ["Gitea"] else { print("Unexpected agent output");exit(1) }
+                print("PASS: isolated Codex CLI review")
+            } catch { print("Local review failed");exit(1) }
+        }
         interception()
         let model = Model()
         let caret = Target(pid: 7, identity: 11, start: 2)

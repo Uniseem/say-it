@@ -33,7 +33,7 @@ internal sealed partial class Desktop
                 Actions(Btn(api.Local?"返回":"版本记录",()=>{if(api.Local)Go("写作与格式");else Versions();}),Btn("完成",async()=>{await SavePreference();if(page=="全局偏好"&&prefDraft==Pref)Go("写作与格式");},true));break;
             case "自定义风格":
                 if(api.Settings["Styles"] is JsonObject styles)
-                    foreach(var s in styles)Row(s.Value!["Name"]!.ToString(),"编辑",()=>{styleId=s.Key;styleName=s.Value!["Name"]!.ToString();Go("编辑风格");});
+                    foreach(var s in styles)Row(Service.CustomLabel(s.Value!["Name"]!.ToString()),"编辑",()=>{styleId=s.Key;styleName=s.Value!["Name"]!.ToString();Go("编辑风格");});
                 Actions(Btn("新建风格",()=>{styleId=styleName="";Go("编辑风格");},true));break;
             case "编辑风格":
                 var name=Add(new TextBox{Header="名称",Text=styleName});
@@ -42,13 +42,13 @@ internal sealed partial class Desktop
                 if(v["Styles"]==null)v["Styles"]=custom;
                 if(styleId!="")Add(Btn("删除风格",async()=>{
                     if(await Confirm("删除风格？","其他设备也会移除这个风格。","删除"))
-                        await Guard(async()=>{custom.Remove(styleId);await api.Save(v);if(config.Style==styleName){config.Style="自然";config.Save();}Go("自定义风格");});
+                        await Guard(async()=>{custom.Remove(styleId);await api.Save(v);if(config.Style==Service.CustomLabel(styleName)){config.Style="正式";config.Save();}Go("自定义风格");});
                 }));
                 Actions(Btn("取消",()=>Go("自定义风格")),Btn(api.Local?"保存到本机":"保存并同步",async()=>await Guard(async()=>{
                     string n=name.Text.Trim();
                     if(n==""||text.Text.Trim()==""||n!=styleName&&api.Styles.Contains(n)){Status("请填写不重复的名称和整理要求。",true);return;}
                     custom[styleId==""?Guid.NewGuid().ToString():styleId]=new JsonObject{["Name"]=n,["Instruction"]=text.Text};
-                    await api.Save(v);config.Style=n;config.Save();Go("写作与格式");
+                    await api.Save(v);config.Style=Service.CustomLabel(n);config.Save();Go("写作与格式");
                 }),true));break;
             case "个人词典":
                 var terms=Copy()["Terms"] as JsonArray??new();
@@ -56,7 +56,8 @@ internal sealed partial class Desktop
                 Add(new ProgressBar{Maximum=200,Value=terms.Count});
                 var query=Add(new TextBox{PlaceholderText="搜索词条"});
                 var disabled=Add(new CheckBox{Content="只看已停用"});
-                Actions(Btn(api.Local?"本地模式说明":"学习记录",()=>{if(api.Local)Go("数据与权限");else Learning();}),Btn("添加词条",()=>Term(terms,null),true));
+                if(api.Local)Add(Label(api.AgentStatus));
+                Actions(Btn(api.Local?"检查学习进度":"学习记录",Learning),Btn("添加词条",()=>Term(terms,null),true));
                 var list=Add(new StackPanel{Spacing=5});
                 void Filter(){
                     list.Children.Clear();
@@ -79,13 +80,13 @@ internal sealed partial class Desktop
     }
     private async void Term(JsonArray terms,JsonObject? term)
     {
+        var revision=Rev;
         string old=term?["Word"]?.ToString()??"";
         var stack=new StackPanel{Spacing=12};
         var word=new TextBox{Header="正确拼写",Text=old};
         var enabled=new ToggleSwitch{Header="启用词条",IsOn=term?["Enabled"]?.GetValue<bool>()??true};
         stack.Children.Add(word);stack.Children.Add(enabled);
-        if(api.Local && terms.Count>=200 && term==null){Status("本地词典已满，请先移除词条。",true);return;}
-        if(!api.Local && terms.Count>=200)stack.Children.Add(Label("超过 200 条时自动压缩，手动词条也会参与。"));
+        if(terms.Count>=200)stack.Children.Add(Label("超过 200 条时自动压缩，手动词条也会参与。"));
         var dialog=new ContentDialog{XamlRoot=nav.XamlRoot,Title=old==""?"添加词条":"词条详情",Content=stack,PrimaryButtonText="保存",CloseButtonText="取消",SecondaryButtonText=term==null?"":"删除"};
         var result=await dialog.ShowAsync();
         if(result==ContentDialogResult.None)return;
@@ -99,9 +100,11 @@ internal sealed partial class Desktop
             row["Word"]=next;row["Enabled"]=enabled.IsOn;
             if(term==null)terms.Add(row);
         }
+        if(revision!=Rev){Go("个人词典");Status("词典刚刚更新，请重新保存。",true);return;}
         await Guard(()=>SaveTerm(terms));
     }
     private async void Learning()=>await Guard(async()=>{
+        if(api.Local){await api.Review(retry:true);Go("个人词典");return;}
         var state=await api.Call("models");
         Status("每完成 10 次选区修改复核一次。"+(state?["Agent"]?.ToString()??"").Replace("\u00b7","  "));
     });

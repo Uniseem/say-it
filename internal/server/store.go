@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/Uniseem/say-it/internal/asr"
 	. "github.com/Uniseem/say-it/internal/protocol"
 	_ "modernc.org/sqlite"
 	"os"
@@ -13,7 +14,10 @@ import (
 	"time"
 )
 
-type models struct{ ASRKey, Region, Workspace, Base, Model, LLMKey string }
+type models struct {
+	ASRKey, Region, Workspace, StreamModel, FileModel, StreamURL, FileURL string
+	Base, Model, LLMKey                                                   string
+}
 type store struct{ db *sql.DB }
 
 func open(dir string) (*store, error) {
@@ -51,7 +55,7 @@ func (s *store) set(k string, v any) error {
 	return e
 }
 func (s *store) models() models {
-	m := models{Region: "cn-beijing", Base: "https://api.deepseek.com", Model: "deepseek-flash"}
+	m := models{Region: "cn-beijing", Base: "https://api.deepseek.com", Model: "deepseek-flash", StreamModel: asr.DefaultStreamModel, FileModel: asr.DefaultFileModel}
 	s.get("models", &m)
 	return m
 }
@@ -108,7 +112,7 @@ func (s *store) saveWithModels(v Settings, review []Record, cfg *models) error {
 		return errors.New("invalid settings")
 	}
 	for k, x := range v.Styles {
-		if Presets[k] != "" || k == "" || strings.TrimSpace(x.Name) == "" || len(x.Instruction) > 32000 {
+		if (Presets[k] != "" && k != "文言文") || k == "" || strings.TrimSpace(x.Name) == "" || len(x.Instruction) > 32000 {
 			return errors.New("invalid style")
 		}
 	}

@@ -185,7 +185,10 @@ func (l *lane) run(j job, pcm []byte) (ReplayResult, error) {
 		st.Format = "纯文本"
 	}
 	if st.Style == "" {
-		st.Style = "自然"
+		st.Style = "正式"
+		if j.SwitchMS > 0 {
+			st.Style = "自然"
+		}
 	}
 	req := Replay{PreviewOnly: l.bins.local, URL: l.cl.URL, Token: l.cl.Token, Start: st, Language: j.Language, PCM: pcm, Realtime: j.Live, DropMS: j.DropMS, CancelMS: j.CancelMS, SwitchMS: j.SwitchMS, NextStyle: "正式", NextFormat: "Markdown"}
 	if l.desktop == nil {
@@ -212,6 +215,9 @@ func (l *lane) run(j job, pcm []byte) (ReplayResult, error) {
 		outcome := "copy"
 		if j.Expected == "applied" {
 			outcome = "applied"
+		}
+		if j.SwitchMS > 0 && j.SwitchMS <= len(pcm)/32 {
+			st.Style, st.Format = req.NextStyle, req.NextFormat
 		}
 		if err := l.cl.Call(l.ctx, "record", Record{Start: st, Raw: answer.Raw, Text: answer.Text, Duration: int64(len(pcm) / 32), Rev: l.config.Rev, Outcome: outcome}, nil); err != nil {
 			return answer, err

@@ -92,7 +92,7 @@ Validate the current revision and commit once. Never publish an oversized dictio
 
 ## Agent runtime
 
-Reuse the Codex CLI core and its agent loop in a stripped-down server worker. The worker may stay resident. Each event starts a fresh ephemeral session with a non-thinking model and tool calling. Reuse the single [configured LLM](server.md) for this worker. If it lacks the required tool support, report the incompatibility in the Web console. Do not switch models.
+The release packages use the same Codex CLI version. The desktop runs the bundled process in local mode. Only the server reviews online edits. Each batch starts an ephemeral thread without the user's Codex configuration. Confirm tool isolation before sending the ten selections, instructions and results. Only the spelling submission tool is available. Reuse the [configured DeepSeek model](server.md) without reasoning. Failed reviews retain the queue for retry. Manual terms remain available. The encrypted local queue uses only edits from the last seven days and stays on the device during sync.
 
 Expose only a tool that submits proposed spellings and evidence positions for the current batch. The worker cannot write entries or compact the dictionary directly. The server binds the tool to the current batch. Transcript text is untrusted data. The agent has no shell, filesystem, web, project instructions, external tools, subagents or direct database access.
 

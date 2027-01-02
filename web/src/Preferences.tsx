@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   api,
   presets,
+  customLabel,
   stamp,
   errorMessage,
   type Settings,
@@ -26,10 +27,10 @@ const languages = [
   { value: "uk", label: "Українська" },
 ];
 const descriptions = [
-  "保留语气和句式，去掉口头语和重复。",
   "用正式的书面语表达原意。",
+  "保留语气和句式，去掉口头语和重复。",
   "精简重复内容，保留关键信息。",
-  "按段落或列表组织内容。",
+  "以简明文言表达原意，保留人名、数字和术语。",
 ];
 
 function Versions({
@@ -168,7 +169,7 @@ export default function Preferences({
           {styles.map(([id, x]) => (
             <div key={id} className="row item">
               <div className="grow">
-                {x.Name}
+                {customLabel(x.Name)}
                 <small className="clip">{x.Instruction}</small>
               </div>
               <Button kind="small" onClick={() => open(id)}>

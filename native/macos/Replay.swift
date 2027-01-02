@@ -3,6 +3,7 @@ import AppKit
 
 private struct Request: Decodable {
     var URL: String, Token: String, Start: Start, Language: String, PCM: Data
+    var LocalModels: Models?
     var MockProvider: Bool?, DropMS: Int?
     var Realtime: Bool, PreviewOnly: Bool, CancelMS: Int, SwitchMS: Int, NextStyle: String, NextFormat: String
 }
@@ -32,14 +33,20 @@ private struct ReplayResult: Encodable {
         output.Elapsed = elapsed()
         return output
     }
-    guard let u = URLComponents(string: request.URL), u.scheme == "http", u.host == "127.0.0.1",
-        u.port != nil, u.user == nil, u.password == nil, u.path.isEmpty, u.query == nil, u.fragment == nil,
-        !request.Token.isEmpty
-    else { throw ServiceError.message("Replay requires an isolated local session") }
-    let client = Service(address: request.URL, token: request.Token)
-    let profile: DeviceSync = try await client.read("device")
-    let settings: Settings = try await client.read("settings")
-    let app = Speech(client, request.Start, settings, profile.Models, loopback:request.MockProvider == true ? request.URL:nil)
+    let app: Speech
+    if let models = request.LocalModels {
+        try models.validate()
+        app = Speech(Service(address:""),request.Start,Settings(Language:lang),models)
+    } else {
+        guard let u = URLComponents(string: request.URL), u.scheme == "http", u.host == "127.0.0.1",
+            u.port != nil, u.user == nil, u.password == nil, u.path.isEmpty, u.query == nil, u.fragment == nil,
+            !request.Token.isEmpty
+        else { throw ServiceError.message("Replay requires an isolated local session") }
+        let client = Service(address: request.URL, token: request.Token)
+        let profile: DeviceSync = try await client.read("device")
+        let settings: Settings = try await client.read("settings")
+        app = Speech(client, request.Start, settings, profile.Models, loopback:request.MockProvider == true ? request.URL:nil)
+    }
     app.event = { e in
         switch e.Kind {
         case "local":

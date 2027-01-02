@@ -24,10 +24,11 @@ enum Page: String, Identifiable, CaseIterable {
     }
 }
 struct Device: Codable {
-    var address = "http://127.0.0.1:8790", style = "自然", format = "纯文本", mic = "系统默认"
+    var address = "http://127.0.0.1:8790", style = "正式", format = "纯文本", mic = "系统默认"
     var hold = true, configured = false, startSound = false, endSound = false
     var shortcut = Binding(), paste: Binding?
     var shortcutsPaused: Bool?
+    var rememberLocal: Bool?
 }
 
 @MainActor final class Model: ObservableObject {
@@ -52,6 +53,8 @@ struct Device: Codable {
     @Published var draft = ""
     @Published var versions = [Settings]()
     @Published var agent = ""
+    var reviewTask: Task<Void,Never>?
+    var retryReview = Date.distantPast
     @Published var pending: Settings?
     @Published var active = false
     @Published var testing = false
@@ -98,7 +101,7 @@ struct Device: Codable {
         keys = v.shortcut
         pasteKey = v.paste
         address = v.address
-        setup = v.configured ? 1 : 0
+        setup = 0
         hotkeys.action = { [weak self] id, pressed in
             DispatchQueue.main.async { self?.keyEvent(id, pressed) }
         }
@@ -108,7 +111,9 @@ struct Device: Codable {
             Task { @MainActor in self?.tick() }
         }
         syncTimer = Timer.scheduledTimer(withTimeInterval: 7, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkShortcutStatus(); self?.refresh(silent: true) }
+            Task { @MainActor in self?.checkShortcutStatus(); self?.refresh(silent: true)
+                if let self, self.localMode, self.retryReview != .distantPast, self.retryReview <= Date() { self.startReview() }
+            }
         }
     }
     func alert(_ title: String, _ detail: String, _ action: String) -> Bool {
@@ -135,14 +140,33 @@ struct Device: Codable {
             do { try await action() } catch { message = error.localizedDescription }
         }
     }
+    func restoreLocal() {
+        guard device.rememberLocal == true else { return }
+        do {
+            let profile = try Profile.load()
+            try profile.models.validate()
+            enterLocal(profile)
+        } catch {
+            setup = 1
+            message = error.localizedDescription
+        }
+    }
     func useLocal(_ value:Models) throws {
         try value.validate()
         var profile = try Profile.load()
-        profile.models = value
+        profile.replaceModels(value)
         try profile.save()
+        device.rememberLocal = true
+        enterLocal(profile)
+    }
+    private func enterLocal(_ profile: Profile) {
+        reviewTask?.cancel()
+        reviewTask = nil
+        retryReview = .distantPast
         localMode = true
-        models = value
+        models = profile.models
         apply(profile.settings)
+        startReview()
         if setup < 2 {
             setup = device.configured ? 5 : 2
             page = .home
@@ -165,7 +189,9 @@ struct Device: Codable {
             guard let token = auth["token"], !token.isEmpty else { throw ServiceError.message("未收到有效登录凭据。") }
             s.token = token
             let profile = try await s.sync(Profile.load())
+            try profile.models.validate()
             try profile.save()
+            device.rememberLocal = false
             models = profile.models
             let v = profile.settings
             localMode = false
@@ -187,9 +213,13 @@ struct Device: Codable {
     }
     func logout() {
         guard !busy, speech == nil, alert("返回登录？", "快捷键会暂停，本机配置会保留。", "继续") else { return }
+        reviewTask?.cancel()
+        reviewTask = nil
+        let localLogin = localMode
         let old = service
         if !old.token.isEmpty {Task { _ = try? await old.data("logout", Data("{}".utf8)) }}
         localMode = false
+        device.rememberLocal = false
         models = Models()
         prefTask?.cancel()
         endTest()
@@ -202,14 +232,14 @@ struct Device: Codable {
         last = ""
         agent = ""
         message = ""
-        setup = 1
+        setup = localLogin ? 1 : 0
         changeWindow(false)
         refreshTray()
     }
     func apply(_ v: Settings) {
         settings = v
         draft = v.Preferences
-        if !v.styles.contains(device.style) { device.style = "自然" }
+        if !v.styles.contains(device.style) { device.style = "正式" }
     }
     func refresh(silent: Bool = false) {
         guard !service.token.isEmpty, !busy, pending == nil, speech == nil, draft == settings.Preferences
@@ -223,7 +253,11 @@ struct Device: Codable {
                     return
                 }
                 if v.Rev >= settings.Rev && (config.Models != models || v.Rev > settings.Rev) {
-                    try Profile(models:config.Models,settings:v).save()
+                    try config.Models.validate()
+                    var profile = try Profile.load()
+                    profile.replaceModels(config.Models)
+                    profile.settings = v
+                    try profile.save()
                     models = config.Models
                     apply(v)
                 }
@@ -244,15 +278,23 @@ struct Device: Codable {
             do {
                 let next: Settings
                 if localMode {
-                    guard (v.Terms?.count ?? 0)<=200 else {throw ServiceError.message("本地词典最多保存 200 个词条。")}
+                    guard v.Rev == settings.Rev else {throw ServiceError.message("词典刚刚更新，请重新保存。")}
                     v.Rev += 1
                     v.Updated = Int64(Date().timeIntervalSince1970*1000)
-                    let old = try Profile.load()
-                    try Profile(models:models,settings:v,pendingTerms:old.pendingTerms || v.Terms != settings.Terms).save()
+                    if var terms = v.Terms {
+                        for i in terms.indices where terms[i].Updated == 0 { terms[i].Updated = v.Updated }
+                        v.Terms = LocalAgent.compact(terms)
+                    }
+                    var profile = try Profile.load()
+                    profile.pendingTerms = profile.pendingTerms || v.Terms != settings.Terms
+                    profile.settings = v
+                    try profile.save()
                     next = v
                 } else {
                     next = try await service.read("settings", JSONEncoder().encode(v))
-                    try Profile(models:models,settings:next).save()
+                    var profile = try Profile.load()
+                    profile.settings = next
+                    try profile.save()
                 }
                 let recent = draft
                 apply(next)

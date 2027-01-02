@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Uniseem/say-it/internal/asr"
 	. "github.com/Uniseem/say-it/internal/protocol"
 )
 
@@ -19,9 +21,35 @@ type deviceSync struct {
 var compressionFailed = errors.New("dictionary compression failed")
 var workspacePattern = regexp.MustCompile("^[a-zA-Z0-9-]{0,64}$")
 
+func validEndpoint(raw, secure, plain string) bool {
+	u, e := url.Parse(raw)
+	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return u.Scheme == secure || u.Scheme == plain
+}
+func (m models) recognizer() asr.Qwen {
+	return asr.New(asr.Config{Key: m.ASRKey, Region: m.Region, Workspace: m.Workspace, StreamModel: m.StreamModel, FileModel: m.FileModel, StreamURL: m.StreamURL, FileURL: m.FileURL})
+}
 func validModels(m models) bool {
-	u, e := url.Parse(m.Base)
-	return e == nil && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Scheme == "https" || u.Scheme == "http") && workspacePattern.MatchString(m.Workspace) && (m.Region == "cn-beijing" || m.Region == "ap-southeast-1") && m.Model != ""
+	return validEndpoint(m.Base, "https", "http") && (m.StreamURL == "" || validEndpoint(m.StreamURL, "wss", "ws")) &&
+		(m.FileURL == "" || validEndpoint(m.FileURL, "https", "http")) && strings.TrimSpace(m.StreamModel) != "" && strings.TrimSpace(m.FileModel) != "" &&
+		workspacePattern.MatchString(m.Workspace) && (m.Region == "cn-beijing" || m.Region == "ap-southeast-1") && strings.TrimSpace(m.Model) != ""
+}
+func (m *models) normalize() {
+	m.StreamModel = strings.TrimSpace(m.StreamModel)
+	m.FileModel = strings.TrimSpace(m.FileModel)
+	m.Model = strings.TrimSpace(m.Model)
+	m.ASRKey = strings.TrimSpace(m.ASRKey)
+	m.LLMKey = strings.TrimSpace(m.LLMKey)
+	m.StreamURL = strings.TrimSpace(m.StreamURL)
+	m.FileURL = strings.TrimSpace(m.FileURL)
+	m.Base = strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(m.Base), "/"), "/chat/completions")
 }
 
 // Move each credential together with its destination. Never attach a saved
@@ -29,6 +57,13 @@ func validModels(m models) bool {
 func mergeModels(cloud, local models) models {
 	if cloud.ASRKey == "" && local.ASRKey != "" {
 		cloud.ASRKey, cloud.Region, cloud.Workspace = local.ASRKey, local.Region, local.Workspace
+		cloud.StreamURL, cloud.FileURL = local.StreamURL, local.FileURL
+		if local.StreamModel != "" {
+			cloud.StreamModel = local.StreamModel
+		}
+		if local.FileModel != "" {
+			cloud.FileModel = local.FileModel
+		}
 	}
 	if cloud.LLMKey == "" && local.LLMKey != "" {
 		cloud.LLMKey, cloud.Base, cloud.Model = local.LLMKey, local.Base, local.Model
@@ -62,6 +97,7 @@ func mergeTerms(cloud, local []Term) ([]Term, error) {
 // external operation so a delayed merge cannot overwrite a later change.
 func (a *API) syncDevice(ctx context.Context, token string, in deviceSync) (deviceSync, error) {
 	old := a.models()
+	in.Models.normalize()
 	next := mergeModels(old, in.Models)
 	if !validModels(next) {
 		return deviceSync{}, errors.New("invalid models")

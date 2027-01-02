@@ -2,9 +2,11 @@
 
 English  [简体中文](README.zh-CN.md)
 
-Say It is an open-source, self-hosted dictation project for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The macOS client uses SwiftUI and AppKit. The Windows client uses C#, WinUI 3 and Win32. Both run TinyASR locally. The desktop connects directly to both models. The optional Go server hosts the React console, syncs settings, retains text and runs dictionary review. Qwen-Audio-4 transcribes audio. A separate language model edits the transcript or applies a spoken instruction to the selection.
+Say It is an open-source dictation app for macOS and Windows. Use the same shortcut to dictate at the cursor or edit selected text by voice. The macOS client uses SwiftUI and AppKit. The Windows client uses C#, WinUI 3 and Win32. Both run TinyASR locally. The desktop connects directly to both models. The optional Go server hosts the React console, syncs settings, retains text and runs dictionary review. Qwen-Audio-4 transcribes audio. A separate language model edits the transcript or applies a spoken instruction to the selection.
 
-Local mode accepts both model configurations directly on the desktop. Audio goes straight to Model Studio. The text model receives transcripts and selections. This mode still requires access to the providers. It skips history sync and dictionary review.
+Choose **Local mode** or **Online service** at first launch. Local mode needs just two keys, one for Alibaba Cloud Model Studio and one for DeepSeek. macOS stores the profile in Keychain. Windows encrypts it with current-user DPAPI. Local mode resumes on launch without a Say It server. Online service uses an address and password for sync and text history. Both modes need Internet access. The desktop sends audio directly to Model Studio and transcripts and selections directly to DeepSeek.
+
+Model Studio requires a key and both model IDs. The defaults are `qwen-audio-4-asr-streaming` and `qwen-audio-4-asr`. Local advanced settings and the Web console accept custom ASR model names and separate streaming and file URLs, plus a DeepSeek model name and API base. Empty ASR URLs use the region and workspace. Custom endpoints must implement the respective protocols. Reenter credentials when changing their destinations.
 
 ## Run the development build
 
@@ -15,7 +17,7 @@ make server
 ./build/say-it-server -data .runtime/data
 ```
 
-Open [the local console](http://127.0.0.1:8790) and set the instance password before exposing the service. Configure a Model Studio key for both ASR endpoints and one Chat Completions endpoint, model ID and key. The connection check uses synthetic requests that may incur charges. The desktop needs only the server address and password.
+Open [the local console](http://127.0.0.1:8790) and set the instance password before exposing the service. Configure a Model Studio key for both ASR endpoints and a DeepSeek Chat Completions endpoint, model ID and key. The connection check uses synthetic requests that may incur charges. The desktop needs only the server address and password.
 
 The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for HTTPS, or forward HTTP traffic through a TLS reverse proxy. Protect the data directory and its backups. SQLite stores model credentials in plaintext, a bcrypt password verifier and text history, including selections and spoken instructions. Text expires after seven days by default. The application buffers audio in memory. External providers receive the data needed for inference and have their own retention policies.
 
@@ -38,9 +40,9 @@ A single session lasts up to five minutes. If streaming fails, the client retain
 
 ## Dictionary review and checks
 
-Install a Codex CLI with app-server support for ephemeral threads and isolated dynamic tools on the server. Every ten confirmed selection edits start a new review. The configured LLM must also accept Responses API tool calls. With an incompatible runtime or model the queue waits, and manual terms still work. Ordinary dictation and copy-only results never enter the queue.
+All three release packages include [Codex CLI](scripts/codex/NOTICE) 0.180.0. The desktop runs it in local mode and the server runs it in online mode. Every ten confirmed selection replacements start a fresh review using the configured DeepSeek model. Only those selections, instructions and results enter the review. Dictation and copy-only results are excluded. Local pending edits stay encrypted on the device. Successful review removes them, and edits older than seven days are excluded. Changing the text endpoint clears pending edits. Review requires Responses tool calls. Dictation continues if review fails. Development servers can load Codex CLI from PATH.
 
-The default editor is [DeepSeek Flash](https://api-docs.deepseek.com/quick_start/pricing/). Both editing and Codex review use non-thinking mode. This setting applies to new instances. Saved endpoints are unchanged.
+The default editor is [DeepSeek Flash](https://api-docs.deepseek.com/quick_start/pricing/). Both editing and Codex review use non-thinking mode. This setting applies to new instances. Saved endpoints are unchanged. New devices start in Formal. Natural, Concise and Classical Chinese are also available.
 
 Run `make check-mac` on the Mac to test the compiled Swift app against a loopback WebSocket server. The Windows workflow runs `sayit.exe --verify-offline` before packaging.
 

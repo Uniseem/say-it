@@ -35,6 +35,7 @@ try {
     }
     $shortcut = $shell.CreateShortcut($link)
     if ($shortcut.TargetPath -ne "$dest\sayit.exe") { throw 'Wrong Start menu target' }
+    if ((Get-FileHash "$dest\codex.exe").Hash -ne (Get-FileHash '.\build\windows\codex.exe').Hash) { throw 'Installed agent mismatch' }
     if ((Get-FileHash "$dest\sayit.exe").Hash -ne (Get-FileHash '.\build\windows\sayit.exe').Hash) { throw 'Installed binary mismatch' }
     if ((Get-Content "$dest\commit.txt" -Raw).Trim() -ne $env:BUILD_SHA) { throw 'Installer revision mismatch' }
     if ((Get-ItemProperty $registry).DisplayVersion -ne '0.1.3') { throw 'Missing installed app registration' }

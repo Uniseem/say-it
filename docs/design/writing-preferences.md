@@ -2,7 +2,7 @@
 
 English · [简体中文](../zh/design/writing-preferences.md)
 
-This design covers the controls and settings used in [dictation and voice editing](dictation.md). A new device starts with **Natural** and **Plain text**. It downloads the primary language, custom styles, global preferences and dictionary from the [single-user server](server.md).
+This design covers the controls and settings used in [dictation and voice editing](dictation.md). A new device starts with **Formal** and **Plain text**. In online mode, it downloads the primary language, custom styles, global preferences and dictionary from the [single-user server](server.md).
 
 ## What the user controls
 
@@ -29,10 +29,10 @@ For versioned style definitions and global preferences, retain the conflict hand
 
 | Preset | Editing behavior |
 | --- | --- |
-| Natural (default) | Preserve tone, word choice and sentence structure. Remove empty fillers and accidental repetitions. Honor explicit self-corrections. |
-| Formal | Use polished, professional phrasing while preserving meaning and certainty. |
+| Formal (default) | Use polished, professional phrasing while preserving meaning and certainty. |
+| Natural | Preserve tone, word choice and sentence structure. Remove empty fillers and accidental repetitions. Honor explicit self-corrections. |
 | Concise | Remove redundancy and retain the essential details. |
-| Structured | Organize related ideas into paragraphs or lists without adding claims. |
+| Classical Chinese | Rewrite Chinese using Classical Chinese syntax. Preserve modern clock times, numbers, names, code and other languages. |
 
 In Natural, keep “I think we could wait” tentative. Drop a repeated “um” during a pause, but keep “mm-hmm” when it answers a question. Preserve emphasis and deliberate repetition.
 
@@ -40,7 +40,7 @@ The desktop editor supports creating, editing, duplicating and deleting custom s
 
 ### Format and global preferences
 
-**Plain text** permits line breaks and simple numbering. **Markdown** permits headings, lists, emphasis and code when useful. Either format works with every style. With Structured selected, a two-item plan can use simple numbered lines in Plain text or a heading and bullets in Markdown. A short reply can stay a single sentence in either format.
+**Plain text** permits line breaks and simple numbering. **Markdown** permits headings, lists, emphasis and code when useful. Either format works with every style. With Formal selected, a two-item plan can use simple numbered lines in Plain text or a heading and bullets in Markdown. A short reply can stay a single sentence in either format.
 
 Global preferences apply across all styles and formats. A user can ask for a period after every complete statement, spaces between Chinese and English, or specific capitalization. Settings saves edits automatically.
 

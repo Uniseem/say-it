@@ -249,6 +249,7 @@ struct Overlay: View {
         model.beginUpdates()
         installMenus()
         size(false)
+        model.restoreLocal()
         menu()
         open()
     }

@@ -213,7 +213,9 @@ extension Model {
     func acknowledge(_ s: Speech, _ outcome: String) {
         guard !submitted else { return }
         submitted = true
-        s.record(outcome, result)
+        if localMode {
+            if let edit = LocalEdit(s.start.Mode, outcome, s.start.Selection, s.raw, result) { startReview(edit) }
+        } else { s.record(outcome, result) }
     }
     func pasted(_ s: Speech) {
         acknowledge(s, "applied")

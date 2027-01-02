@@ -32,11 +32,13 @@ jobs:
           & ./scripts/build-windows.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $dest = 'build/windows'
-          foreach ($path in 'editor.json','SayIt.ico','SayIt.png','tinyasr.dll','SayItSystem.dll','sayit.exe','models/zh.tzf','models/en-ru-uk.tzf','models/silero_vad.onnx') {
+          foreach ($path in 'codex.exe','Codex-NOTICE.txt','Codex-LICENSE.txt','editor.json','SayIt.ico','SayIt.png','tinyasr.dll','SayItSystem.dll','sayit.exe','models/zh.tzf','models/en-ru-uk.tzf','models/silero_vad.onnx') {
             if (!(Test-Path "$dest/$path")) { throw "Missing $path" }
           }
           $process = Get-Process -Id $PID
-          $checks = @('--verify-offline')
+          python scripts/qa/review.py "$dest/sayit.exe" --verify-offline
+          if ($LASTEXITCODE) { throw 'Offline desktop and agent checks failed' }
+          $checks = @()
           if ($process.SessionId -ne 0 -and [Environment]::UserInteractive) {
             $checks += '--verify-ui'
           } else {

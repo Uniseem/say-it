@@ -17,6 +17,7 @@ icons:
 mac: models icons
 	python3 scripts/editor.py
 	mkdir -p "$(APP)/MacOS" "$(APP)/Frameworks" "$(APP)/Resources/models"
+	python3 scripts/codex/bundle.py "$(APP)/Helpers" "$(APP)/Resources"
 	cp build/editor.json build/SayIt.icns "$(APP)/Resources/"
 	cp scripts/Info.plist "$(APP)/"
 	cp .runtime/models/*.tzf .runtime/models/*.onnx .runtime/models/*.txt "$(APP)/Resources/models/"
@@ -29,7 +30,7 @@ mac: models icons
 
 check-mac: mac
 	swiftc -parse-as-library -target "$$(uname -m)-apple-macosx13.0" -import-objc-header native/macos/TinyASR.h $(filter-out native/macos/Replay.swift,$(wildcard native/macos/*.swift)) scripts/qa/insertion.swift -L "$(APP)/Frameworks" -ltinyasr -Xlinker -rpath -Xlinker "@executable_path/Say It.app/Contents/Frameworks" -o build/check-insertion
-	build/check-insertion
+	python3 scripts/qa/review.py build/check-insertion
 	go test -c -o build/native-replay.test ./cmd/speechcheck
 	SAYIT_TEST_DESKTOP="$(CURDIR)/$(APP)/MacOS/sayit" build/native-replay.test -test.run TestNativeReplay -test.v
 

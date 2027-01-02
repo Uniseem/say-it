@@ -7,10 +7,12 @@ One self-hosted instance serves one person across their Mac and Windows devices.
 ## First connection
 
 1. On the first Web login, the owner sets and confirms the instance password. Permit initialization only once, even if two setup pages are open. Complete setup before exposing the server publicly.
-2. In the Web console, configure Alibaba Cloud Model Studio for Qwen-Audio-4 speech recognition and choose one LLM. Both are required. The setup page shows connection and capability checks for each.
+2. In the Web console, configure Alibaba Cloud Model Studio for Qwen-Audio-4 speech recognition and enter the DeepSeek configuration. Both are required. The setup page shows connection and capability checks for each.
 3. The desktop sign-in form asks only for the server address and password. Select the primary language in the Web console or during desktop onboarding, then choose the microphone and shortcut and try [dictation](dictation.md).
 
-Local mode accepts both model configurations directly on the desktop. Audio goes straight to Model Studio. The text model receives transcripts and selections. This mode still requires access to the providers. It skips history sync and dictionary review.
+Choose **Local mode** or **Online service** at first launch. Local mode needs just two keys, one for Alibaba Cloud Model Studio and one for DeepSeek. macOS stores the profile in Keychain. Windows encrypts it with current-user DPAPI. Local mode resumes on launch without a Say It server. Online service uses an address and password for sync and text history. Both modes need Internet access. The desktop sends audio directly to Model Studio and transcripts and selections directly to DeepSeek.
+
+Model Studio requires a key and both model IDs. The defaults are `qwen-audio-4-asr-streaming` and `qwen-audio-4-asr`. Local advanced settings and the Web console accept custom ASR model names and separate streaming and file URLs, plus a DeepSeek model name and API base. Empty ASR URLs use the region and workspace. Custom endpoints must implement the respective protocols. Reenter credentials when changing their destinations.
 
 Desktop sessions fetch persistent credentials through `/api/device`. macOS uses Keychain and Windows uses current-user DPAPI. Each configured server key replaces its local key and endpoint together. A missing server key inherits the local configuration. Connect only to trusted instances over HTTPS on public networks. Session revocation leaves downloaded keys intact. Rotate them at the provider when needed.
 
@@ -41,7 +43,7 @@ For a missing scheme, probe HTTPS without credentials. Explicit HTTP is supporte
 | History | Search, filter, compare, copy, reprocess, export and delete retained text |
 | Instance | Change password, revoke device sessions and set text retention |
 
-Expose exactly two model configurations. TinyASR is bundled with the desktop preview path. The ASR slot receives audio and transport parameters only. The LLM slot handles dictation, selection edits and the dictionary agent in non-thinking mode. Check streaming, cancellation and tool support independently. Report missing tool support for background learning without blocking ordinary input. Cloud ASR supports only Qwen-Audio-4. The server selects its streaming or file endpoint under one configuration. Never switch to another provider, model family or LLM. Local TinyASR remains available for preview and manual insertion.
+Expose exactly two model configurations. TinyASR is bundled with the desktop preview path. The ASR slot receives audio and transport parameters only. The LLM slot handles dictation, selection edits and the dictionary agent in non-thinking mode. Check streaming, cancellation and tool support independently. Report missing tool support for background learning without blocking ordinary input. The desktop uses the two configured Model Studio paths. Never switch providers or editor models automatically. Local TinyASR remains available for preview and manual insertion.
 
 ## Alibaba Cloud Model Studio integration
 

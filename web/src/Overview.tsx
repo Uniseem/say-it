@@ -1,3 +1,4 @@
+import { styleLabel } from "./api";
 import { useMemo, useState } from "react";
 import { type Entry, type Settings } from "./api";
 import { Title, Icon, Loading } from "./ui";
@@ -41,7 +42,7 @@ function aggregate(rows: Entry[], settings: Settings, n: number) {
     });
     totals[3] += edit;
     counts[edit * 2 + Number(row.Format === "Markdown")]++;
-    const name = settings.Styles[row.Style]?.Name || row.Style || "自然";
+    const name = styleLabel(settings, row.Style);
     styles.set(name, (styles.get(name) || 0) + 1);
   }
   return {

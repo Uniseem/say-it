@@ -10,14 +10,35 @@ using System.Threading.Channels;
 namespace SayIt;
 
 internal sealed record Models(string ASRKey="", string Region="cn-beijing", string Workspace="",
-    string Base="https://api.deepseek.com", string Model="deepseek-flash", string LLMKey="")
+    string Base="https://api.deepseek.com", string Model="deepseek-flash", string LLMKey="",
+    string StreamModel="qwen-audio-4-asr-streaming", string FileModel="qwen-audio-4-asr",
+    string StreamURL="", string FileURL="")
 {
-    public string Host => Workspace!="" ? $"{Workspace}.{Region}.maas.aliyuncs.com" :
+    private string Host => Workspace!="" ? $"{Workspace}.{Region}.maas.aliyuncs.com" :
         Region=="cn-beijing" ? "dashscope.aliyuncs.com" : "dashscope-intl.aliyuncs.com";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string StreamEndpoint => StreamURL=="" ? "wss://"+Host+"/api-ws/v1/inference" : StreamURL;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string FileEndpoint => FileURL=="" ? "https://"+Host+"/api/v1/services/aigc/multimodal-generation/generation" : FileURL;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ChatEndpoint => ChatURL(Base.TrimEnd('/'));
+    private static string ChatURL(string url) => url.EndsWith("/chat/completions",StringComparison.Ordinal) ? url : url+"/chat/completions";
+
     public void Validate()
     {
-        if (ASRKey=="" || Region is not ("cn-beijing" or "ap-southeast-1") || !Regex.IsMatch(Workspace,@"\A[a-zA-Z0-9-]{0,64}\z") ||
-            Model=="" || !Base.Contains("://") || Service.Normalize(Base)=="") throw new InvalidOperationException("请检查密钥、工作空间和文字模型。");
+        static bool Endpoint(string raw,string plain,string secure) =>
+            Uri.TryCreate(raw,UriKind.Absolute,out var uri) && !raw.Any(char.IsWhiteSpace) &&
+            (uri.Scheme==plain || uri.Scheme==secure) && uri.Host!="" && uri.Port>0 &&
+            uri.UserInfo=="" && uri.Query=="" && uri.Fragment=="";
+        if (string.IsNullOrWhiteSpace(ASRKey) || string.IsNullOrWhiteSpace(StreamModel) || string.IsNullOrWhiteSpace(FileModel))
+            throw new InvalidOperationException("请填写百炼密钥、实时模型和文件模型名称。");
+        if (Region is not ("cn-beijing" or "ap-southeast-1") || !Regex.IsMatch(Workspace,@"\A[a-zA-Z0-9-]{0,64}\z") ||
+            !Endpoint(StreamEndpoint,"ws","wss") || !Endpoint(FileEndpoint,"http","https"))
+            throw new InvalidOperationException("请检查百炼地域、工作空间和识别端点。");
+        if (string.IsNullOrWhiteSpace(Model) || !Endpoint(Base,"http","https"))
+            throw new InvalidOperationException("请检查 DeepSeek 接口地址和模型名称。");
+        if (new Uri(Base).Host=="api.deepseek.com" && string.IsNullOrWhiteSpace(LLMKey))
+            throw new InvalidOperationException("请填写 DeepSeek API Key。");
     }
 }
 
@@ -28,7 +49,7 @@ internal sealed class Providers(Models c)
     [DllImport("SayItSystem")] static extern int say_flac(byte[] input,int bytes,[Out] byte[] output,int capacity);
     public static bool Voiced(byte[] data) => say_voiced(data,data.Length)!=0;
     private static readonly HttpClient client=new(new HttpClientHandler{AllowAutoRedirect=false});
-    private static readonly Dictionary<string,string> prompts=JsonSerializer.Deserialize<Dictionary<string,string>>(
+    internal static readonly Dictionary<string,string> prompts=JsonSerializer.Deserialize<Dictionary<string,string>>(
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"editor.json")))!;
     public static void Check()
     {
@@ -75,8 +96,8 @@ internal sealed class Providers(Models c)
             catch { ws.Abort(); throw; }
         }
         life.CancelAfter(15000);
-        await ws.ConnectAsync(new Uri("wss://"+c.Host+"/api-ws/v1/inference"),token);
-        await Send("run-task",new {task_group="audio",task="asr",function="recognition",model="qwen-audio-4-asr-streaming",
+        await ws.ConnectAsync(new Uri(c.StreamEndpoint),token);
+        await Send("run-task",new {task_group="audio",task="asr",function="recognition",model=c.StreamModel,
             parameters=new {format="pcm",sample_rate=16000},input=new{}});
         if ((await Read())["header"]?["event"]?.ToString()!="task-started") throw new InvalidDataException();
         life.CancelAfter(Timeout.Infinite);
@@ -168,12 +189,12 @@ internal sealed class Providers(Models c)
                 int size=await Task.Run(()=>say_flac(bytes,n,encoded,encoded.Length),ct);
                 if (size<=0) throw new InvalidDataException();
                 var content=new { type="input_audio",input_audio=new { data="data:audio/flac;base64,"+Convert.ToBase64String(encoded,0,size) }};
-                var body=new { model="qwen-audio-4-asr", parameters=new { format="flac",sample_rate="16000" },
+                var body=new { model=c.FileModel, parameters=new { format="flac",sample_rate="16000" },
                     input=new {messages=new[]{ new { role="user", content=new[]{content} } }} };
                 string last="";
                 try
                 {
-                    await Events("https://"+c.Host+"/api/v1/services/aigc/multimodal-generation/generation",body,true,v=>{
+                    await Events(c.FileEndpoint,body,true,v=>{
                         var text=v["text"]?.ToString()??v["output"]?["text"]?.ToString()??"";
                         if (text.Length>Math.Max(160,n*25/32000)) throw new InvalidDataException();
                         if (text!="") last=text;
@@ -202,7 +223,8 @@ internal sealed class Providers(Models c)
     {
         string P(string k)=>prompts[k];
         var words=(settings["Terms"] as JsonArray??new()).Where(t=>t?["Enabled"]?.GetValue<bool>()==true).Select(t=>t!["Word"]!.ToString()).ToArray();
-        string instruction=prompts.GetValueOrDefault(style)??settings["Styles"]?[style]?["Instruction"]?.ToString()??P("自然");
+        var id=style=="custom:文言文"?"文言文":style;
+        string instruction=Service.Presets.Contains(style)?P(style):settings["Styles"]?[id]?["Instruction"]?.ToString()??P("正式");
         var input=new Dictionary<string,object>{{"style",instruction},{"format",format},{"dictionary",words},{"preferences",settings["Preferences"]?.ToString()??""}};
         input[selected==""?"speaker_locale":"language"]=settings["Language"]?.ToString()??"zh-Hans";
         var sys=P("plainPrompt")+P("basePrompt");
@@ -235,13 +257,14 @@ internal sealed class Providers(Models c)
             if (words.Length>0) sys+=" Use dictionary spellings for plausible sound-alikes only. Never insert unspoken terms.";
         }
         var reminder=selected!=""?P("selectionReminder"):P("dictationReminder")+(segment?P("revisionReminder"):"");
+        if (selected=="" && Service.Presets.Contains(style)) reminder+=" "+P("stylePrompt")+instruction;
         var messages=new[]{new {role="system",content=sys},new {role="user",content=JsonSerializer.Serialize(input,new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping})+reminder}};
         var body=new Dictionary<string,object>{{"model",c.Model},{"messages",messages},{"temperature",0},{"stream",true}};
-        if (c.Model.StartsWith("qwen",StringComparison.OrdinalIgnoreCase) || c.Base.StartsWith("https://dashscope.aliyuncs.com/")) body["enable_thinking"]=false;
-        else if (c.Model.StartsWith("deepseek-",StringComparison.OrdinalIgnoreCase)) body["thinking"]=new {type="disabled"};
+        if (c.Base.StartsWith("https://dashscope.aliyuncs.com/")) body["enable_thinking"]=false;
+        else body["thinking"]=new {type="disabled"};
         string draft="";
         bool done=false;
-        await Events(c.Base.TrimEnd('/')+"/chat/completions",body,false,v=>{
+        await Events(c.ChatEndpoint,body,false,v=>{
             if (v["choices"] is not JsonArray choices || choices.Count==0) return;
             var choice=choices[0]!;
             var delta=choice["delta"]??choice["message"];

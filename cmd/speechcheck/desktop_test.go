@@ -63,12 +63,12 @@ func TestNativeReplay(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/device":
-					fmt.Fprintf(w, `{"Models":{"ASRKey":"asr","LLMKey":"editor","Region":"cn-beijing","Workspace":"","Base":"http://%s","Model":"deepseek-flash"},"Terms":[]}`, r.Host)
+					fmt.Fprintf(w, `{"Models":{"ASRKey":"asr","LLMKey":"editor","Region":"cn-beijing","Workspace":"","Base":"http://%s/chat/completions/","Model":"alias","StreamURL":"ws://%s/live","FileURL":"http://%s/file","StreamModel":"test-live","FileModel":"test-file"},"Terms":[]}`, r.Host, r.Host, r.Host)
 				case "/api/settings":
 					json.NewEncoder(w).Encode(Settings{Language: "zh-Hans", Terms: []Term{{Word: "Gitea", Enabled: true}, {Word: "hidden"}}})
 				case "/chat/completions":
 					b, _ := io.ReadAll(r.Body)
-					if !bytes.Contains(b, []byte("Gitea")) || bytes.Contains(b, []byte("hidden")) || (mode == "edit") != bytes.Contains(b, []byte("selected_text")) {
+					if !bytes.Contains(b, []byte("alias")) || !bytes.Contains(b, []byte("disabled")) || !bytes.Contains(b, []byte("Gitea")) || bytes.Contains(b, []byte("hidden")) || (mode == "edit") != bytes.Contains(b, []byte("selected_text")) {
 						t.Error("editor input")
 					}
 					lock.Lock()
@@ -80,8 +80,9 @@ func TestNativeReplay(t *testing.T) {
 data: [DONE]
 
 `)
-				case "/api/v1/services/aigc/multimodal-generation/generation":
+				case "/file":
 					var body struct {
+						Model string
 						Input struct {
 							Messages []struct {
 								Content []struct {
@@ -93,6 +94,9 @@ data: [DONE]
 					if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
 						t.Error(e)
 						return
+					}
+					if body.Model != "test-file" {
+						t.Error("wrong file model")
 					}
 					data, e := base64.StdEncoding.DecodeString(strings.TrimPrefix(body.Input.Messages[0].Content[0].Audio.Data, "data:audio/flac;base64,"))
 					if e != nil {
@@ -121,7 +125,7 @@ data: [DONE]
 						}
 					}
 					fmt.Fprint(w, `{"text":"Git tea"}`)
-				case "/api-ws/v1/inference":
+				case "/live":
 					ws, e := websocket.Accept(w, r, nil)
 					if e != nil {
 						return
@@ -130,6 +134,9 @@ data: [DONE]
 					var msg map[string]any
 					if wsjson.Read(ctx, ws, &msg) != nil {
 						return
+					}
+					if payload, ok := msg["payload"].(map[string]any); !ok || payload["model"] != "test-live" {
+						t.Error("wrong stream model")
 					}
 					if mode == "recover" {
 						return
@@ -163,7 +170,7 @@ data: [DONE]
 				}
 			}))
 			defer stub.Close()
-			req := Replay{URL: stub.URL, Token: "desktop", MockProvider: true, Start: start, Language: "zh-Hans", PCM: pcm}
+			req := Replay{URL: stub.URL, Token: "desktop", MockProvider: false, Start: start, Language: "zh-Hans", PCM: pcm}
 			if mode == "cancel" {
 				req.CancelMS = 100
 				req.Realtime = true

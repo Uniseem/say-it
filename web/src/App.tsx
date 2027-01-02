@@ -96,7 +96,15 @@ export default function App() {
   async function loadModels(first = false) {
     try {
       const result = await api<Model>("models");
-      setModels({ ...result, ASRKey: "", LLMKey: "" });
+      setModels({
+        ...result,
+        ASRKey: "",
+        LLMKey: "",
+        StreamModel: result.StreamModel ?? "qwen-audio-4-asr-streaming",
+        FileModel: result.FileModel ?? "qwen-audio-4-asr",
+        StreamURL: result.StreamURL ?? "",
+        FileURL: result.FileURL ?? "",
+      });
       setModelError("");
       if (first && !result.HasASR) setPage(3);
     } catch (e) {
@@ -234,13 +242,13 @@ export default function App() {
     [
       "Broadcast1",
       "实时识别",
-      models?.HasASR ? "Qwen-Audio-4-ASR" : "待配置",
+      models?.HasASR ? models.StreamModel : "待配置",
       checks?.Realtime,
     ],
     [
       "FolderNotch1",
       "文件识别",
-      models?.HasASR ? "已配置断流恢复" : "待配置",
+      models?.HasASR ? models.FileModel : "待配置",
       checks?.File,
     ],
     ["ChatsTeardrop", "文字整理", models?.Model || "待配置", checks?.LLM],

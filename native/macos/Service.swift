@@ -19,8 +19,16 @@ struct Settings: Codable, Equatable {
     var Terms: [Term]? = []
     var Rev: Int64 = 0, Updated: Int64 = 0
     var Device = ""
-    var styles: [String] { ["自然", "正式", "简洁", "结构化"] + (Styles ?? [:]).values.map(\.Name).sorted() }
-    func key(_ name: String) -> String { Styles?.first { $0.value.Name == name }?.key ?? name }
+    static let presets = ["正式", "自然", "简洁", "文言文"]
+    static func customLabel(_ name: String) -> String {
+        presets.contains(name) ? name + "（自定义）" : name
+    }
+    var styles: [String] { Self.presets + (Styles ?? [:]).values.map { Self.customLabel($0.Name) }.sorted() }
+    func key(_ name: String) -> String {
+        if Self.presets.contains(name) { return name }
+        guard let key = Styles?.first(where: { Self.customLabel($0.value.Name) == name })?.key else { return "正式" }
+        return key == "文言文" ? "custom:文言文" : key
+    }
 }
 
 enum ServiceError: LocalizedError {
@@ -166,7 +174,7 @@ final class Preview {
 }
 
 struct Start: Codable {
-    var ID = UUID().uuidString, Mode = "dictate", Selection = "", Style = "自然", Format = "纯文本", File = false
+    var ID = UUID().uuidString, Mode = "dictate", Selection = "", Style = "正式", Format = "纯文本", File = false
 }
 struct Event: Codable {
     var Kind: String, Text = "", Source: String? = nil

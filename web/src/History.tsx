@@ -4,6 +4,8 @@ import {
   choices,
   stamp,
   presets,
+  customLabel,
+  styleLabel,
   errorMessage,
   type Entry,
   type Settings,
@@ -45,7 +47,7 @@ export default function History({
 }) {
   const [filter, setFilter] = useState(""),
     [remove, setRemove] = useState("");
-  const [style, setStyle] = useState("自然"),
+  const [style, setStyle] = useState(presets[0]),
     [format, setFormat] = useState("纯文本");
   const [redo, setRedo] = useState<Record<string, string>>({}),
     [working, setWorking] = useState("");
@@ -53,11 +55,11 @@ export default function History({
   const options = [
     ...choices(presets),
     ...Object.entries(settings.Styles).map(([value, x]) => ({
-      value,
-      label: x.Name,
+      value: value === "文言文" ? "custom:文言文" : value,
+      label: customLabel(x.Name),
     })),
   ];
-  const current = options.some((o) => o.value === style) ? style : "自然";
+  const current = options.some((o) => o.value === style) ? style : presets[0];
   async function rewrite(ID: string) {
     setWorking(ID);
     try {
@@ -209,7 +211,7 @@ export default function History({
                       <span>{r.Mode === "edit" ? "修改" : "听写"}</span>
                       <span>{stamp(r.Created).split(" ").pop()}</span>
                       <span>{(r.Duration / 1000).toFixed(1)} 秒</span>
-                      <span>{settings.Styles[r.Style]?.Name || r.Style}</span>
+                      <span>{styleLabel(settings, r.Style)}</span>
                       <span>{r.Format}</span>
                     </small>
                   </div>

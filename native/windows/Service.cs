@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 
 namespace SayIt;
 
-internal sealed class Service
+internal sealed partial class Service
 {
     private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(110) };
     public string Address { get; private set; } = "";
@@ -52,19 +52,23 @@ internal sealed class Service
         if (profile.Pending || local.ASRKey != "" || local.LLMKey != "")
             cfg = (await remote.Call("device", new { Models = local, Terms = profile.Pending ? profile.Settings["Terms"] : null }))!["Models"]!.Deserialize<Models>()!;
         var settings = (await remote.Call("settings"))!.AsObject();
-        SaveDevice(new(cfg, settings, false));
+        cfg.Validate();
+        SaveDevice(new(cfg, settings, false, profile.Models.ChatEndpoint==cfg.ChatEndpoint ? profile.Recent : []));
         Address = remote.Address;
         Token = remote.Token;
     }
     public void UseLocal(Models models)
     {
         models.Validate();
-        SaveDevice(Profile.Load() with { Models = models });
+        var profile=Profile.Load();
+        PauseReview();
+        SaveDevice(profile with { Models = models, Edits = profile.Models.ChatEndpoint==models.ChatEndpoint ? profile.Recent : [] });
         Token = Address = "";
+        _=Review();
     }
     private void SaveDevice(Profile next)
     {
-        if (!JsonNode.DeepEquals(next.Settings, Device.Settings) || next.Models != Device.Models || next.Pending != Device.Pending)
+        if (!JsonNode.DeepEquals(next.Settings, Device.Settings) || next.Models != Device.Models || next.Pending != Device.Pending || !ReferenceEquals(next.Edits,Device.Edits))
             next.Save();
         Device = next;
         Settings = next.Settings;
@@ -75,19 +79,27 @@ internal sealed class Service
         var token = Token;
         var models = (await Call("device"))!["Models"]!.Deserialize<Models>()!;
         var settings = (await Call("settings"))!.AsObject();
-        if (Token == token) SaveDevice(new(models, settings, false));
+        models.Validate();
+        if (Token == token) SaveDevice(new(models, settings, false, models.ChatEndpoint==Device.Models.ChatEndpoint ? Device.Recent : []));
     }
     public async Task Save(JsonObject next)
     {
         next["Device"] = "Windows";
         if (Local)
         {
-            if (next["Terms"] is JsonArray terms && terms.Count > 200) throw new InvalidOperationException("本地词典最多保存 200 个词条。");
+            if (!JsonNode.DeepEquals(next["Rev"],Settings["Rev"])) throw new InvalidOperationException("词典刚刚更新，请重新保存。");
+            long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            next["Updated"]=now;
+            if (next["Terms"] is JsonArray terms) {
+                foreach (var t in terms.OfType<JsonObject>())
+                    if (t["Updated"]==null) t["Updated"]=now;
+                if (terms.Count>200) next["Terms"]=LocalAgent.Compact(terms);
+            }
             var pending = Device.Pending || !JsonNode.DeepEquals(Settings["Terms"],next["Terms"]);
             next["Rev"] = (next["Rev"]?.GetValue<long>() ?? 0) + 1;
-            SaveDevice(new(Device.Models,next,pending));
+            SaveDevice(new(Device.Models,next,pending,Device.Recent));
         }
-        else SaveDevice(new(Device.Models,(await Call("settings", next))!.AsObject(),false));
+        else SaveDevice(new(Device.Models,(await Call("settings", next))!.AsObject(),false,Device.Edits));
     }
     public async Task Record(object record)
     {
@@ -95,8 +107,15 @@ internal sealed class Service
         try { await Call("record", record); }
         catch (Exception) { /* Never repeat a paste on a history failure. */ }
     }
-    public string StyleId(string name) => (Settings["Styles"] as JsonObject)?.FirstOrDefault(x => x.Value?["Name"]?.ToString() == name).Key ?? name;
-    public string[] Styles => new[] {"自然","正式","简洁","结构化"}.Concat((Settings["Styles"] as JsonObject ?? new()).Select(x => x.Value!["Name"]!.ToString())).ToArray();
+    internal static readonly string[] Presets = {"正式","自然","简洁","文言文"};
+    internal static string CustomLabel(string name) => Presets.Contains(name) ? name+"（自定义）" : name;
+    public string StyleId(string name)
+    {
+        if (Presets.Contains(name)) return name;
+        var id=(Settings["Styles"] as JsonObject)?.FirstOrDefault(x=>CustomLabel(x.Value!["Name"]!.ToString())==name).Key;
+        return id=="文言文" ? "custom:文言文" : id??"正式";
+    }
+    public string[] Styles => Presets.Concat((Settings["Styles"] as JsonObject ?? new()).Select(x=>CustomLabel(x.Value!["Name"]!.ToString()))).ToArray();
 }
 
 internal sealed class Preview : IDisposable
@@ -316,15 +335,22 @@ internal sealed class Session(Service server, string selection, string style, st
         terminal=true;
         input?.Cancel(); editor?.Cancel(); cancel.Cancel();
         frames.Writer.TryComplete(); localFrames.Writer.TryComplete();
-        if (outcome!="cancel") _=server.Record(new { ID=Id, Mode=Editing?"edit":"dictate", Selection=Selected, Style=style,
+        if (server.Local)
+        {
+            var edit=LocalEdit.Create(Editing?"edit":"dictate",outcome,Selected,Raw,Result);
+            if (edit!=null) _=server.Review(edit);
+        }
+        else if (outcome!="cancel") _=server.Record(new { ID=Id, Mode=Editing?"edit":"dictate", Selection=Selected, Style=style,
             Format=format, Raw, Text=Result, Duration=pcm.Length/32, Outcome=outcome, Rev=profile.Settings["Rev"] });
         pcm.Dispose();
     }
 }
 
 [method: System.Text.Json.Serialization.JsonConstructor]
-internal sealed record Profile(Models Models, JsonObject Settings, bool Pending)
+internal sealed record Profile(Models Models, JsonObject Settings, bool Pending, LocalEdit[]? Edits=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LocalEdit[] Recent => (Edits??[]).Where(r=>r.Created>DateTimeOffset.UtcNow.AddDays(-7).ToUnixTimeMilliseconds()).ToArray();
     public Profile() : this(new(), new JsonObject { ["Language"]="zh-Hans", ["Retention"]=7, ["Terms"]=new JsonArray() }, false) {}
     private static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SayIt","profile.dat");
     public static Profile Load()

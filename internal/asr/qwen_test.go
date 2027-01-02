@@ -139,7 +139,7 @@ func TestRecoverShorterRetry(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-	q := Qwen{FileURL: ts.URL}
+	q := New(Config{FileURL: ts.URL})
 	got, e := q.Recover(t.Context(), bytes.Repeat([]byte{1}, 50*Second), func(string, bool) {})
 	if e != nil || got != "firstlast" || n.Load() != 3 {
 		t.Fatal(got, e, n.Load())
@@ -165,7 +165,7 @@ func TestFileSilenceProbe(t *testing.T) {
 				io.WriteString(w, tc.body)
 			}))
 			defer ts.Close()
-			text, err := (Qwen{FileURL: ts.URL}).Recover(t.Context(), tc.pcm, func(string, bool) { t.Error("unexpected partial") })
+			text, err := (New(Config{FileURL: ts.URL})).Recover(t.Context(), tc.pcm, func(string, bool) { t.Error("unexpected partial") })
 			if text != "" || err != tc.want {
 				t.Fatalf("got %q, %v, want empty text and %v", text, err, tc.want)
 			}
@@ -229,7 +229,7 @@ func TestOverdueStopsSplitting(t *testing.T) {
 		io.WriteString(w, "data: {\"code\":\"Arrearage\",\"message\":\"private detail\"}\n")
 	}))
 	defer h.Close()
-	_, err := (Qwen{FileURL: h.URL}).Recover(t.Context(), bytes.Repeat([]byte{8}, Segment), func(string, bool) { t.Error("unexpected text") })
+	_, err := (New(Config{FileURL: h.URL})).Recover(t.Context(), bytes.Repeat([]byte{8}, Segment), func(string, bool) { t.Error("unexpected text") })
 	if err != ErrArrearage || attempts.Load() != 1 {
 		t.Fatal(err, attempts.Load())
 	}

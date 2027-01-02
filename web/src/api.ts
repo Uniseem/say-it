@@ -17,6 +17,10 @@ export type Settings = {
 };
 export type Model = {
   ASRKey: string;
+  StreamModel: string;
+  FileModel: string;
+  StreamURL: string;
+  FileURL: string;
   LLMKey: string;
   Region: string;
   Workspace: string;
@@ -60,7 +64,14 @@ export const stamp = (ms: number) =>
   new Date(ms).toLocaleString("zh-CN", { hour12: false });
 export const choices = (values: string[]) =>
   values.map((value) => ({ value, label: value }));
-export const presets = ["自然", "正式", "简洁", "结构化"];
+export const presets = ["正式", "自然", "简洁", "文言文"];
+export const customLabel = (name: string) =>
+  presets.includes(name) ? name + "（自定义）" : name;
+export function styleLabel(settings: Settings, id: string) {
+  if (presets.includes(id)) return id;
+  const style = settings.Styles[id === "custom:文言文" ? "文言文" : id];
+  return style ? customLabel(style.Name) : id || presets[0];
+}
 
 export function leave() {
   sessionStorage.removeItem("token");

@@ -56,7 +56,7 @@ func expandedCorpus() []speechCase {
 		rows[len(rows)-1].Reject = city
 		add("edit_language", "请翻译成英文，保留"+city+"这个地名的中文写法。", city, "meeting|meet|conference|session|gather").Selection = "明天在" + city + "开会。"
 		add("formal", "咱们"+day+"在"+city+"一起把"+item+"检查一下呗。", dayAlt, city, item).Style = "正式"
-		add("outline", "这次旅行有三站，第一站是"+city+"，第二站是"+next+"，第三站是"+old+"。", city, next, old).Style = "结构化"
+		add("outline", "这次旅行有三站，第一站是"+city+"，第二站是"+next+"，第三站是"+old+"。", city, next, old).Style = "正式"
 		if i%2 == 0 {
 			rows[len(rows)-1].Format = "Markdown"
 		}

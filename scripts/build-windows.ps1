@@ -7,6 +7,8 @@ dotnet publish native/windows/SayIt.csproj -c Release -r win-x64 -p:Platform=x64
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 New-Item -ItemType Directory -Force -Path "$dest/models" | Out-Null
 Copy-Item .runtime/models/tinyasr.dll $dest
+python scripts/codex/bundle.py "$dest"
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 python scripts/editor.py
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Copy-Item build/editor.json $dest
