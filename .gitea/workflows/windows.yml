@@ -1,0 +1,45 @@
+name: Windows desktop
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Uniseem/say-it' }}
+    runs-on: nl-windows
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test and package Windows x64
+        shell: pwsh
+        env:
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = 'C:\UniseemBuild'
+          $env:RUSTUP_HOME = "$tools\rustup"
+          $env:CARGO_HOME = "$tools\cargo"
+          $env:Path = "$tools\Python;$tools\cargo\bin;$env:Path"
+          if ((git rev-parse HEAD) -ne $env:BUILD_SHA) { throw 'Unexpected checkout' }
+          dotnet --version
+          cargo --version
+          & ./scripts/build-windows.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dest = 'build/windows'
+          foreach ($path in 'tinyasr.dll','SayItSystem.dll','sayit.exe','models/zh.tzf','models/en-ru-uk.tzf','models/silero_vad.onnx') {
+            if (!(Test-Path "$dest/$path")) { throw "Missing $path" }
+          }
+          $env:BUILD_SHA | Set-Content -Encoding ascii "$dest/commit.txt"
+          Compress-Archive -Path "$dest/*" -DestinationPath Say-It-Windows-x64.zip
+          (Get-FileHash Say-It-Windows-x64.zip).Hash | Set-Content -Encoding ascii SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: say-it-windows-x64
+          path: |
+            Say-It-Windows-x64.zip
+            SHA256.txt
+          if-no-files-found: error

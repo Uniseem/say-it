@@ -23,3 +23,5 @@ web/node_modules/
 !web/dist/
 web/dist/*
 !web/dist/.keep
+native/windows/bin/
+native/windows/obj/

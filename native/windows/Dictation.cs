@@ -1,0 +1,261 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Windowing;
+using System.Runtime.InteropServices;
+using System.Text;
+using Windows.Graphics;
+using WinRT.Interop;
+
+namespace SayIt;
+
+internal sealed partial class Desktop
+{
+    private delegate void TrayCommand(int cmd);
+    private readonly TrayCommand callback;
+    [DllImport("SayItSystem")] static extern int initTray(nint hwnd,TrayCommand command);
+    [DllImport("SayItSystem")] static extern void destroyTray();
+    [DllImport("SayItSystem",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int focusTarget(int mode,[In,Out] StringBuilder text,int cap);
+    [DllImport("SayItSystem",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int clipboardText(int mode,string text);
+    [DllImport("user32")]static extern short GetAsyncKeyState(int key);
+    [DllImport("user32")]static extern bool RegisterHotKey(nint hwnd,int id,uint flags,int key);
+    [DllImport("user32")]static extern bool UnregisterHotKey(nint hwnd,int id);
+    [DllImport("user32")]static extern bool MessageBeep(uint type);
+    [DllImport("user32")]static extern nint GetForegroundWindow();
+    [DllImport("user32")]static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32")]static extern int GetWindowLongW(nint hwnd,int index);
+    [DllImport("user32")]static extern int SetWindowLongW(nint hwnd,int index,int value);
+    [DllImport("user32")]static extern bool ReleaseCapture();
+    [DllImport("user32")]static extern nint SendMessageW(nint hwnd,int msg,nint w,nint l);
+    [DllImport("user32")]static extern uint GetDpiForWindow(nint hwnd);
+    private readonly Window overlay=new(){Title="Say It Voice",SystemBackdrop=new DesktopAcrylicBackdrop()};
+    private readonly TextBlock stage=Label("");
+    private readonly TextBlock transcript=Label("",17);
+    private readonly TextBlock selected=Label("");
+    private readonly ProgressBar level=new(){Maximum=32768,Width=112};
+    private ProgressBar? meter;
+    private Audio? audio,test;
+    private Session? session;
+    private DateTime started,ended,testStarted;
+    private int key;
+    private bool pressed,expanded,manual,allowLocal,canRetry,copy,confirmed;
+    private string last="",shown="";
+    private int target;
+    private PointInt32? position;
+    private int flash;
+    private static (uint flags,int key) ParseKey(string key)
+    {
+        var parts=key.ToUpperInvariant().Split('+',StringSplitOptions.TrimEntries);
+        uint flags=0;
+        foreach(var s in parts[..^1])flags|=s switch{"ALT"=>1u,"CTRL"=>2u,"SHIFT"=>4u,"WIN"=>8u,_=>throw new FormatException()};
+        string end=parts[^1];
+        if(end.StartsWith('F')&&int.TryParse(end.AsSpan(1),out int f)&&f is >=1 and <=20)return(flags,111+f);
+        if(flags!=0 && end=="SPACE")return(flags,32);
+        if(flags!=0&&end.Length==1&&char.IsAsciiLetterOrDigit(end[0]))return(flags,end[0]);
+        throw new FormatException();
+    }
+    private void Shortcut(bool record){
+        Add(Label("可单独使用 F1 到 F20，或输入组合键，如 Alt+Shift+Space。"));
+        var binding=Add(new TextBox{Header="快捷键",Text=record?config.Shortcut:config.Paste});
+        var mode=Add(Pick(new[]{"按住说话","按键切换"},config.Hold?"按住说话":"按键切换",_=>{}));
+        if(!record)mode.Visibility=Visibility.Collapsed;
+        Actions(Btn("保存快捷键",()=>{
+            try{
+                string value=binding.Text.Trim();
+                if(record||value!="")ParseKey(value);
+                var old=config.Shortcut;var oldPaste=config.Paste;
+                if(active)Unbind();
+                if(record)config.Shortcut=value;else config.Paste=value;
+                if(!Bind()){config.Shortcut=old;config.Paste=oldPaste;Bind();Status("快捷键已占用。",true);return;}
+                if(record)config.Hold=mode.SelectedIndex==0;
+                config.Save();Go(config.Setup?"录音与快捷键":"输入设备");
+            }catch(FormatException){Status("请使用功能键或有效的组合键。",true);}
+        },true));
+    }
+    private bool Bind(){
+        var binding=ParseKey(config.Shortcut);
+        var paste=config.Paste==""?(0u,0):ParseKey(config.Paste);
+        key=binding.key;
+        if(!RegisterHotKey(hwnd,10,binding.flags|0x4000,key))return false;
+        if(paste.Item2!=0&&!RegisterHotKey(hwnd,11,paste.Item1|0x4000,paste.Item2)){Unbind();return false;}
+        return active=true;
+    }
+    private void Unbind(){UnregisterHotKey(hwnd,10);UnregisterHotKey(hwnd,11);active=false;}
+    private void Toggle(){
+        if(session!=null||!connected)return;
+        if(active)Unbind();else if(!Bind()){Status("快捷键已占用，请重新选择。",true);return;}
+        Go("首页");
+    }
+    private void Cleanup(){quitting=true;Unbind();EndTest();Cancel();destroyTray();overlay.Close();}
+    private void Command(int cmd){
+        if(cmd==1){AppWindow.Show();Activate();return;}
+        if(cmd==4){Cleanup();Close();return;}
+        if(!connected)return;
+        if(cmd==2){Toggle();return;}
+        if(cmd is 3 or 11){
+            if(session==null&&last!=""&&focusTarget(1,new StringBuilder(8100),8100)==1)Paste(last);
+            return;
+        }
+        if(cmd!=10||pressed||!active)return;
+        pressed=true;
+        if(session==null)Start();else if(!config.Hold)Stop();
+    }
+    private void TestMic(){
+        if(test!=null){EndTest();return;}
+        if(session!=null)return;
+        try{test=new Audio(Audio.Devices().GetValueOrDefault(config.Mic,uint.MaxValue));testStarted=DateTime.UtcNow;}
+        catch(Exception e){Status(e.Message,true);}
+    }
+    private void EndTest(){test?.Dispose();test=null;if(meter!=null)meter.Value=0;}
+    private void Start(){
+        EndTest();
+        var text=new StringBuilder(8100);
+        target=focusTarget(0,text,8100);
+        if(target<0||System.Globalization.StringInfo.ParseCombiningCharacters(text.ToString()).Length>2000){
+            Status(target<0?"无法安全识别输入目标，未开始录音。":"选区超过 2,000 字。",true);return;
+        }
+        try{audio=new Audio(Audio.Devices().GetValueOrDefault(config.Mic,uint.MaxValue));}
+        catch(Exception e){Status(e.Message,true);return;}
+        started=DateTime.UtcNow;ended=DateTime.MaxValue;
+        expanded=manual=allowLocal=canRetry=copy=confirmed=false;
+        shown="";stage.Text=target==2?"正在修改选区":"正在听写";
+        Display("请说话…",false);
+        var current=session=new Session(api,text.ToString(),api.StyleId(config.Style),config.Format);
+        current.Update+=(kind,value,source)=>{if(current==session)Event(current,kind,value);};
+        if(config.StartSound)MessageBeep(0);
+        Panel();current.Begin();
+    }
+    private void Tick(){
+        if(pressed&&GetAsyncKeyState(key)>=0){pressed=false;if(config.Hold)Stop();}
+        if(test!=null){
+            try{test.Read(b=>{if(meter!=null)meter.Value=Peak(b);});}catch{EndTest();}
+            if((DateTime.UtcNow-testStarted).TotalSeconds>=12)EndTest();
+        }
+        var s=session;if(s==null)return;
+        if(GetAsyncKeyState(27)<0){Cancel();return;}
+        s.Watch();
+        if(!s.Stopped){
+            var time=DateTime.UtcNow-started;
+            if(time.TotalSeconds>=300){Stop();return;}
+            if(!manual)stage.Text=(s.Editing?"语音修改   ":"正在听写   ")+time.ToString(@"mm\:ss");
+            try{audio?.Read(b=>{level.Value=Peak(b);s.Append(b);});}catch{Stop();}
+        }else if(!allowLocal&&!s.Editing&&!copy&&s.Result==""&&s.Local!=""&&(DateTime.UtcNow-ended).TotalSeconds>=3){allowLocal=true;Panel();}
+    }
+    private static int Peak(byte[] b){
+        int peak=0;
+        for(int i=0;i+1<b.Length;i+=2)peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(b,i)));
+        return peak;
+    }
+    private void Stop(){
+        if(session is not {} s||s.Stopped)return;
+        audio?.Read(s.Append,true);audio?.Dispose();audio=null;ended=DateTime.UtcNow;
+        if(!s.Editing)target=focusTarget(1,new StringBuilder(8100),8100);
+        if(config.EndSound)MessageBeep(0);
+        s.Stop();stage.Text="正在识别";level.Value=0;Panel();
+    }
+    private void Event(Session s,string kind,string value){
+        switch(kind){
+            case "local":if(s.Raw==""&&value!="")Display(value,false);break;
+            case "offline":s.Source=s.Accepted=s.Raw="";manual=true;stage.Text=value;break;
+            case "asr":case "segment":Display(s.Transcript,true);break;
+            case "editing":stage.Text="正在整理";break;
+            case "preview":Display(value,true);break;
+            case "recovering":case "notice":stage.Text=value;break;
+            case "retry":case "error":case "empty":
+                Stop();stage.Text=value;canRetry=kind=="retry";allowLocal=!s.Editing&&s.Local!="";Panel();break;
+            case "result":Insert(s,value,false);break;
+        }
+    }
+    private async void PasteRestore(){await Task.Delay(450);clipboardText(2,"");}
+    private bool Paste(string text){bool ok=clipboardText(0,text)!=0;PasteRestore();return ok;}
+    private async void Insert(Session s,string text,bool local){
+        if(session!=s||s.Result!=""||string.IsNullOrWhiteSpace(text))return;
+        if(local){s.Finish("cancel");confirmed=true;}
+        s.Result=text;canRetry=allowLocal=false;Display(text,true);
+        var value=new StringBuilder(s.Selected,8100);
+        if(target!=(s.Editing?2:1)||focusTarget(2,value,8100)!=target||!Paste(text)){Fallback(s);return;}
+        if(s.Editing){
+            await Task.Delay(180);
+            if(s!=session)return;
+            if(focusTarget(3,value,8100)!=1){Fallback(s);return;}
+        }else last=text;
+        if(!confirmed)s.Finish("applied");
+        confirmed=true;stage.Text="已插入";Panel();await Task.Delay(650);if(s==session)Cancel();
+    }
+    private void Fallback(Session s){
+        if(!confirmed)s.Finish("copy");
+        confirmed=copy=true;stage.Text="请复制到目标位置";Panel();
+    }
+    private void Cancel(){
+        if(session==null)return;
+        audio?.Dispose();audio=null;
+        if(!confirmed)session.Finish("cancel");
+        session=null;flash++;position=overlay.AppWindow.Position;overlay.AppWindow.Hide();transcript.Inlines.Clear();selected.Text=shown="";
+    }
+    private async void Display(string value,bool animate){
+        string old=shown;shown=value;int id=++flash;
+        transcript.Inlines.Clear();
+        var a=System.Globalization.StringInfo.ParseCombiningCharacters(old).Append(old.Length).ToArray();
+        var b=System.Globalization.StringInfo.ParseCombiningCharacters(value).Append(value.Length).ToArray();
+        int i=0,j=0;
+        while(i+1<a.Length&&i+1<b.Length&&old[a[i]..a[i+1]]==value[b[i]..b[i+1]])i++;
+        while(i+j+1<a.Length&&i+j+1<b.Length&&old[a[^(j+2)]..a[^(j+1)]]==value[b[^(j+2)]..b[^(j+1)]])j++;
+        if(!animate||old.Length==0||old==value||old.Length+value.Length>120){transcript.Text=value;return;}
+        transcript.Inlines.Add(new Run{Text=value[..b[i]]});
+        transcript.Inlines.Add(new Run{Text=old[a[i]..a[^(j+1)]],Foreground=new SolidColorBrush(Microsoft.UI.Colors.IndianRed),TextDecorations=Windows.UI.Text.TextDecorations.Strikethrough});
+        transcript.Inlines.Add(new Run{Text=value[b[i]..b[^(j+1)]],Foreground=new SolidColorBrush(Microsoft.UI.Colors.SeaGreen)});
+        transcript.Inlines.Add(new Run{Text=value[b[^(j+1)]..]});
+        var sb=new Storyboard();
+        var fade=new DoubleAnimation{From=.55,To=1,Duration=TimeSpan.FromMilliseconds(175),EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}};
+        Storyboard.SetTarget(fade,transcript);Storyboard.SetTargetProperty(fade,"Opacity");sb.Children.Add(fade);sb.Begin();
+        await Task.Delay(440);
+        if(id==flash)transcript.Text=value;
+    }
+    private void Panel(){
+        if(session is not {} s)return;
+        var handle=WindowNative.GetWindowHandle(overlay);
+        if(overlay.Content is StackPanel previous){
+            foreach(var child in previous.Children.OfType<StackPanel>())child.Children.Clear();
+            foreach(var child in previous.Children.OfType<ScrollViewer>())child.Content=null;
+            previous.Children.Clear();
+        }
+        if(overlay.AppWindow.Presenter is OverlappedPresenter p){
+            p.SetBorderAndTitleBar(false,false);p.IsAlwaysOnTop=true;p.IsResizable=false;
+        }
+        overlay.AppWindow.IsShownInSwitchers=false;
+        SetWindowLongW(handle,-20,GetWindowLongW(handle,-20)|0x08000080);
+        var root=new StackPanel{Padding=new Thickness(16),Spacing=12};
+        var top=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};
+        stage.Width=335;stage.VerticalAlignment=VerticalAlignment.Center;
+        stage.PointerPressed-=Drag;stage.PointerPressed+=Drag;
+        top.Children.Add(stage);
+        if(!s.Stopped)top.Children.Add(Btn("结束",Stop,true));
+        if(canRetry)top.Children.Add(Btn("重试",()=>{canRetry=false;s.Retry();Panel();},true));
+        if(copy)top.Children.Add(Btn("复制",()=>{if(clipboardText(1,s.Result)!=0)Cancel();else stage.Text="复制失败，请重试";},true));
+        top.Children.Add(Btn(s.Stopped?"关闭":"取消",Cancel));
+        root.Children.Add(top);
+        if(s.Editing){selected.Text="选区    "+s.Selected;selected.MaxLines=1;selected.TextTrimming=TextTrimming.CharacterEllipsis;root.Children.Add(selected);}
+        root.Children.Add(new ScrollViewer{Height=expanded?190:55,Content=transcript});
+        var bottom=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};
+        void Update(){config.Save();s.Style(api.StyleId(config.Style),config.Format);}
+        if(allowLocal)bottom.Children.Add(Btn("使用本地结果",()=>Insert(s,s.Local,true),true));
+        else if(!copy && s.Result==""){
+            bottom.Children.Add(Pick(api.Styles,config.Style,x=>{config.Style=x;Update();}));
+            bottom.Children.Add(Pick(new[]{"纯文本","Markdown"},config.Format,x=>{config.Format=x;Update();}));
+            bottom.Children.Add(level);
+        }
+        bottom.Children.Add(Btn(expanded?"收起":"展开",()=>{expanded=!expanded;Panel();}));
+        root.Children.Add(bottom);overlay.Content=root;
+        double scale=GetDpiForWindow(handle)/96.0;
+        int width=(int)(640*scale),height=(int)((185+(expanded?135:0)+(s.Editing?35:0))*scale);
+        var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
+        if(!overlay.AppWindow.IsVisible)overlay.AppWindow.Move(position??new PointInt32(area.X+(area.Width-width)/2,area.Y+area.Height-height-76));
+        else overlay.AppWindow.Move(new PointInt32(overlay.AppWindow.Position.X,overlay.AppWindow.Position.Y+overlay.AppWindow.Size.Height-height));
+        overlay.AppWindow.Resize(new SizeInt32(width,height));overlay.AppWindow.Show(false);
+    }
+    private void Drag(object sender,Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e){
+        ReleaseCapture();SendMessageW(WindowNative.GetWindowHandle(overlay),0xA1,2,0);
+    }
+}
