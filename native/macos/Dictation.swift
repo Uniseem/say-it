@@ -223,9 +223,23 @@ extension Model {
     }
     func fallback(_ s: Speech, uncertain: Bool = false) {
         acknowledge(s, "copy")
+        revision += 1
+        previous = ""
         canCopy = true
-        stage = uncertain ? "未能确认插入，请核对后复制" : "请复制到目标位置"
+        stage = uncertain ? "未能确认插入，请先核对输入框" : "未能自动插入"
         panel(true)
+    }
+    func copyResult() {
+        guard let s = speech, canCopy, !copied, !result.isEmpty else { return }
+        guard writeCopy(result) else {
+            stage = "复制失败，请重试"
+            return
+        }
+        copied = true
+        stage = "已复制到剪贴板"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+            if self?.speech === s { self?.cancel() }
+        }
     }
     func cancel() {
         guard let s = speech else { return }
@@ -237,6 +251,8 @@ extension Model {
         revision += 1
         display = ""
         previous = ""
+        canCopy = false
+        copied = false
         selection = ""
         result = ""
         editBase = ""

@@ -9,9 +9,85 @@ struct DragHandle: NSViewRepresentable {
     func updateNSView(_ view: Handle, context: Context) {}
 }
 
+struct CopyLayout {
+    let textHeight: CGFloat
+    let expandable: Bool
+    var height: CGFloat { 16 + 24 + 12 + textHeight + 16 + 40 + 16 }
+
+    init(_ text: String, expanded: Bool) {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        let size = (text as NSString).boundingRect(
+            with: NSSize(width: 510, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: NSFont.systemFont(ofSize: 17), .paragraphStyle: style])
+        let natural = max(26, ceil(size.height) + 4)
+        expandable = natural > 115
+        textHeight = min(natural, expanded ? 253 : 115)
+    }
+}
+
+private struct CopyResult: View {
+    @ObservedObject var m: Model
+    let layout: CopyLayout
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                    Text(m.stage).font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                }.overlay { DragHandle() }
+                if layout.expandable {
+                    Button {
+                        m.expanded.toggle()
+                        m.panel(true)
+                    } label: {
+                        Image(systemName: m.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                    }.help(m.expanded ? "收起" : "展开").accessibilityLabel(m.expanded ? "收起" : "展开")
+                }
+                Button { m.cancel() } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 18))
+                        .symbolRenderingMode(.hierarchical).frame(width: 24, height: 24).contentShape(Rectangle())
+                }.help("关闭").accessibilityLabel("关闭")
+            }
+            .buttonStyle(.plain).frame(height: 24)
+            .padding(.bottom, 12)
+            ScrollView {
+                Text(verbatim: m.result)
+                    .font(.system(size: 17)).lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: layout.textHeight)
+            .padding(.bottom, 16)
+            Button(action: m.copyResult) {
+                Label(m.copied ? "已复制" : "复制全文", systemImage: m.copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .tint(Color(red: 0.10, green: 0.34, blue: 0.84))
+            .frame(height: 40)
+            .environment(\.controlActiveState, .active)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 16)
+    }
+}
+
 struct Overlay: View {
     @ObservedObject var m: Model
     var body: some View {
+        if m.canCopy {
+            CopyResult(m: m, layout: CopyLayout(m.result, expanded: m.expanded))
+        } else {
+            recording
+        }
+    }
+    private var recording: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
                 HStack {
@@ -20,10 +96,6 @@ struct Overlay: View {
                     Spacer()
                     Text(m.elapsed).monospacedDigit().foregroundStyle(.secondary)
                 }.overlay { DragHandle() }
-                if m.canCopy {
-                    Button("复制") { if Clipboard.copy(m.result) { m.cancel() } else { m.stage = "复制失败，请重试" } }
-                        .buttonStyle(.borderedProminent)
-                }
                 if m.canRetry {
                     Button("重试") {
                         m.canRetry = false
@@ -52,7 +124,7 @@ struct Overlay: View {
                 if m.canLocal {
                     Button("使用本地结果") { m.useLocal() }
                     Text("停止云端处理并插入").font(.caption).foregroundStyle(.secondary)
-                } else if !m.canCopy && m.result.isEmpty {
+                } else if m.result.isEmpty {
                     Picker("风格", selection: $m.device.style) {
                         ForEach(m.settings.styles, id: \.self) { Text($0).tag($0) }
                     }.labelsHidden().frame(width: 124)
@@ -66,7 +138,7 @@ struct Overlay: View {
                         ProgressView().controlSize(.small)
                     }
                 } else {
-                    Text(m.canCopy ? "请确认目标位置后手动粘贴。" : "本次听写已完成").font(.caption)
+                    Text("本次听写已完成").font(.caption)
                 }
                 Spacer()
                 Button(m.expanded ? "收起" : "展开") {
@@ -216,8 +288,9 @@ struct Overlay: View {
         }
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
         let work = screen.visibleFrame
-        let height: CGFloat =
-            model.expanded
+        let height: CGFloat = model.canCopy
+            ? CopyLayout(model.result, expanded: model.expanded).height
+            : model.expanded
             ? 322
             : 130 + (model.selection.isEmpty ? 0 : 25)
                 + (model.display.count > 27 || model.display.contains("\n")

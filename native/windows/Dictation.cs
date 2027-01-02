@@ -217,7 +217,9 @@ internal sealed partial class Desktop
     }
     private void Fallback(Session s,bool uncertain=false){
         if(!confirmed)s.Finish("copy");
-        confirmed=copy=true;stage.Text=uncertain?"未能确认插入，请核对后复制":"请复制到目标位置";Panel();
+        confirmed=copy=true;
+        stage.Text=uncertain?"未能确认插入，请先核对输入框":"未能自动插入";
+        Panel();
     }
     private void Cancel(){
         if(session==null)return;
@@ -244,6 +246,74 @@ internal sealed partial class Desktop
         await Task.Delay(440);
         if(id==flash)transcript.Text=value;
     }
+    private StackPanel CopyPanel(Session s){
+        var root=new StackPanel{Padding=new Thickness(18,14,18,18),Spacing=12};
+        var header=new Grid{ColumnSpacing=8};
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        header.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        var title=Label(stage.Text,15);
+        title.FontWeight=Microsoft.UI.Text.FontWeights.SemiBold;
+        title.VerticalAlignment=VerticalAlignment.Center;
+        var drag=new Grid{ColumnSpacing=10,Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent)};
+        drag.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        drag.ColumnDefinitions.Add(new ColumnDefinition());
+        drag.Children.Add(new FontIcon{Glyph="\uE700",FontSize=14,Opacity=.7});
+        Grid.SetColumn(title,1);
+        drag.Children.Add(title);
+        drag.PointerPressed+=Drag;
+        header.Children.Add(drag);
+        Button HeaderAction(string name,string glyph,int column,Action action){
+            var headerButton=Btn(name,action);
+            headerButton.Style=(Style)Application.Current.Resources["SubtleButtonStyle"];
+            headerButton.Content=new FontIcon{Glyph=glyph,FontSize=14};
+            headerButton.MinWidth=headerButton.Width=headerButton.Height=32;
+            headerButton.Padding=new Thickness(0);
+            ToolTipService.SetToolTip(headerButton,name);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(headerButton,name);
+            Grid.SetColumn(headerButton,column);
+            header.Children.Add(headerButton);
+            return headerButton;
+        }
+        var body=Label(s.Result,17);
+        body.LineHeight=25;
+        body.Measure(new Windows.Foundation.Size(584,double.PositiveInfinity));
+        var textHeight=Math.Max(26,Math.Ceiling(body.DesiredSize.Height));
+        var toggle=HeaderAction(expanded?"收起":"展开",expanded?"\uE73F":"\uE740",1,()=>{expanded=!expanded;Panel();});
+        if(textHeight<=125)toggle.Visibility=Visibility.Collapsed;
+        HeaderAction("关闭","\uE711",2,Cancel);
+        root.Children.Add(header);
+        root.Children.Add(new ScrollViewer{
+            Height=Math.Min(textHeight,expanded?250:125),Content=body,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollMode=ScrollMode.Disabled,
+            HorizontalContentAlignment=HorizontalAlignment.Stretch
+        });
+        var mark=new FontIcon{Glyph="\uE8C8",FontSize=17};
+        var caption=Label("复制全文",16);
+        caption.FontWeight=Microsoft.UI.Text.FontWeights.SemiBold;
+        var label=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
+        label.Children.Add(mark);label.Children.Add(caption);
+        bool copied=false;
+        var button=Btn("复制全文",async()=>{
+            if(s!=session || !copy || copied)return;
+            if(clipboardText(1,s.Result)==0){
+                title.Text=stage.Text="复制失败，请重试";
+                return;
+            }
+            copied=true;
+            toggle.IsEnabled=false;
+            title.Text="已复制到剪贴板";
+            caption.Text="已复制";mark.Glyph="\uE73E";
+            await Task.Delay(650);
+            if(session==s)Cancel();
+        },true);
+        button.Content=label;
+        button.HorizontalContentAlignment=HorizontalAlignment.Center;
+        button.MinHeight=44;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,"复制全文");
+        root.Children.Add(button);
+        return root;
+    }
     private void Panel(){
         if(session is not {} s)return;
         var handle=WindowNative.GetWindowHandle(overlay);
@@ -257,6 +327,13 @@ internal sealed partial class Desktop
         }
         overlay.AppWindow.IsShownInSwitchers=false;
         SetWindowLongW(handle,-20,GetWindowLongW(handle,-20)|0x08000080);
+        if(copy){
+            var result=CopyPanel(s);
+            overlay.Content=result;
+            result.Measure(new Windows.Foundation.Size(640,double.PositiveInfinity));
+            PlacePanel(handle,(int)Math.Ceiling(result.DesiredSize.Height));
+            return;
+        }
         var root=new StackPanel{Padding=new Thickness(16),Spacing=12};
         var top=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};
         stage.Width=335;stage.VerticalAlignment=VerticalAlignment.Center;
@@ -264,7 +341,6 @@ internal sealed partial class Desktop
         top.Children.Add(stage);
         if(!s.Stopped)top.Children.Add(Btn("结束",Stop,true));
         if(canRetry)top.Children.Add(Btn("重试",()=>{canRetry=false;s.Retry();Panel();},true));
-        if(copy)top.Children.Add(Btn("复制",()=>{if(clipboardText(1,s.Result)!=0)Cancel();else stage.Text="复制失败，请重试";},true));
         top.Children.Add(Btn(s.Stopped?"关闭":"取消",Cancel));
         root.Children.Add(top);
         if(s.Editing){selected.Text="选区    "+s.Selected;selected.MaxLines=1;selected.TextTrimming=TextTrimming.CharacterEllipsis;root.Children.Add(selected);}
@@ -272,15 +348,18 @@ internal sealed partial class Desktop
         var bottom=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};
         void Update(){config.Save();s.Style(api.StyleId(config.Style),config.Format);}
         if(allowLocal)bottom.Children.Add(Btn("使用本地结果",()=>Insert(s,s.Local,true),true));
-        else if(!copy && s.Result==""){
+        else if(s.Result==""){
             bottom.Children.Add(Pick(api.Styles,config.Style,x=>{config.Style=x;Update();}));
             bottom.Children.Add(Pick(new[]{"纯文本","Markdown"},config.Format,x=>{config.Format=x;Update();}));
             bottom.Children.Add(level);
         }
         bottom.Children.Add(Btn(expanded?"收起":"展开",()=>{expanded=!expanded;Panel();}));
         root.Children.Add(bottom);overlay.Content=root;
+        PlacePanel(handle,185+(expanded?135:0)+(s.Editing?35:0));
+    }
+    private void PlacePanel(nint handle,int panelHeight){
         double scale=GetDpiForWindow(handle)/96.0;
-        int width=(int)(640*scale),height=(int)((185+(expanded?135:0)+(s.Editing?35:0))*scale);
+        int width=(int)(640*scale),height=(int)Math.Ceiling(panelHeight*scale);
         var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
         if(!overlay.AppWindow.IsVisible)overlay.AppWindow.Move(position??new PointInt32(area.X+(area.Width-width)/2,area.Y+area.Height-height-76));
         else overlay.AppWindow.Move(new PointInt32(overlay.AppWindow.Position.X,overlay.AppWindow.Position.Y+overlay.AppWindow.Size.Height-height));
