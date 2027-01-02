@@ -69,19 +69,72 @@ internal sealed partial class Desktop
         if(flags!=0&&end.Length==1&&char.IsAsciiLetterOrDigit(end[0]))return(flags,end[0]);
         throw new FormatException();
     }
+    private static string? KeyLabel(int code, uint flags) {
+        string? main = code switch {
+            >=112 and <=131 => "F"+(code-111),
+            32 when flags!=0 => "Space",
+            >=48 and <=57 or >=65 and <=90 when flags!=0 => ((char)code).ToString(),
+            _ => null
+        };
+        if(main==null)return null;
+        return ((flags&2)!=0?"Ctrl+":"")+((flags&1)!=0?"Alt+":"")+((flags&4)!=0?"Shift+":"")+((flags&8)!=0?"Win+":"")+main;
+    }
     private void Shortcut(bool record){
-        Add(Label("可单独使用 F1 到 F20，或输入组合键，如 Alt+Shift+Space。"));
+        Add(Label("点按「录入按键」后按下 F1 到 F20 或组合键。也可在下方直接输入，例如 Alt+Shift+Space。"));
         var binding=Add(new TextBox{Header="快捷键",Text=record?config.Shortcut:config.Paste});
+        var capture=Add(new Button{Content="录入按键"});
+        bool listening=false, resume=false;
+        void FinishCapture(){
+            if(!listening)return;
+            listening=false;
+            capture.Content="录入按键";
+            if(resume&&!Bind())Status("无法恢复原快捷键，请重新设置。",true);
+        }
+        capture.Click+=(_,_)=>{
+            if(listening){FinishCapture();return;}
+            if(session!=null){Status("请先结束本次听写。",true);return;}
+            resume=active;
+            if(active)Unbind();
+            listening=true;
+            capture.Content="请按下快捷键，Esc 取消";
+            capture.Focus(FocusState.Programmatic);
+        };
+        capture.LostFocus+=(_,_)=>FinishCapture();
+        capture.Unloaded+=(_,_)=>FinishCapture();
+        capture.PreviewKeyDown+=(_,e)=>{
+            if(!listening)return;
+            int code=(int)e.Key;
+            if(code==9)return;
+            e.Handled=true;
+            if(code==27){FinishCapture();return;}
+            if(code is 16 or 17 or 18 or 91 or 92 or >=160 and <=165)return;
+            uint flags=0;
+            if(GetAsyncKeyState(18)<0)flags|=1;
+            if(GetAsyncKeyState(17)<0)flags|=2;
+            if(GetAsyncKeyState(16)<0)flags|=4;
+            if(GetAsyncKeyState(91)<0||GetAsyncKeyState(92)<0)flags|=8;
+            var label=KeyLabel(code,flags);
+            if(label==null){Status("单键请使用 F1 到 F20，或选择组合键。",true);return;}
+            binding.Text=label;
+            notice.IsOpen=false;
+            FinishCapture();
+        };
         var mode=Add(Pick(new[]{"按住说话","按键切换"},config.Hold?"按住说话":"按键切换",_=>{}));
         if(!record)mode.Visibility=Visibility.Collapsed;
         Actions(Btn("保存快捷键",()=>{
             try{
                 string value=binding.Text.Trim();
-                if(record||value!="")ParseKey(value);
+                FinishCapture();
+                if(record||value!=""){
+                    var candidate=ParseKey(value);
+                    var other=record?config.Paste:config.Shortcut;
+                    if(other!=""&&candidate==ParseKey(other)){Status("录音和粘贴不能使用相同的快捷键。",true);return;}
+                }
                 var old=config.Shortcut;var oldPaste=config.Paste;
+                var wasActive=active;
                 if(active)Unbind();
                 if(record)config.Shortcut=value;else config.Paste=value;
-                if(!Bind()){config.Shortcut=old;config.Paste=oldPaste;Bind();Status("快捷键已占用。",true);return;}
+                if(!Bind()){config.Shortcut=old;config.Paste=oldPaste;if(wasActive)Bind();Status("快捷键已占用。",true);return;}
                 if(record)config.Hold=mode.SelectedIndex==0;
                 config.Save();Go(config.Setup?"录音与快捷键":"输入设备");
             }catch(FormatException){Status("请使用功能键或有效的组合键。",true);}

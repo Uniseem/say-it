@@ -156,7 +156,49 @@ struct Overlay: View {
     private var panel: NSPanel!
     private var hasPlacement = false
     private var icon: NSStatusItem!
+    private func offerInstallation() -> Bool {
+        let source = Bundle.main.bundleURL
+        guard source.path.hasPrefix("/Volumes/"),
+              (try? source.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
+        else { return false }
+        let destination = URL(fileURLWithPath: "/Applications/Say It.app")
+        let exists = FileManager.default.fileExists(atPath: destination.path)
+        let alert = NSAlert()
+        alert.messageText = exists ? "更新「应用程序」中的 Say It" : "将 Say It 安装到「应用程序」？"
+        alert.informativeText = exists
+            ? "请退出旧版，把磁盘映像中的 Say It 拖到「应用程序」并选择替换。"
+            : "安装后可在「应用程序」中打开 Say It，推出磁盘映像后也能使用。"
+        alert.addButton(withTitle: exists ? "在访达中显示" : "安装并打开")
+        alert.addButton(withTitle: "仅本次运行")
+        alert.addButton(withTitle: "退出")
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return false
+        case .alertFirstButtonReturn:
+            if !exists {
+                do {
+                    try FileManager.default.copyItem(at: source, to: destination)
+                    let options = NSWorkspace.OpenConfiguration()
+                    options.createsNewApplicationInstance = true
+                    NSWorkspace.shared.openApplication(at: destination, configuration: options) { _, error in
+                        DispatchQueue.main.async {
+                            if error != nil { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
+                            NSApp.terminate(nil)
+                        }
+                    }
+                    return true
+                } catch {
+                    NSAlert(error: error).runModal()
+                }
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([source])
+        default: break
+        }
+        NSApp.terminate(nil)
+        return true
+    }
     func applicationDidFinishLaunching(_ note: Notification) {
+        if offerInstallation() { return }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -308,6 +350,7 @@ struct Overlay: View {
     }
     func windowWillClose(_ n: Notification) { model.endTest() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard main != nil else { return false }
         open()
         return true
     }

@@ -1,60 +1,40 @@
 import AppKit
 import SwiftUI
 
-struct ShortcutButton: NSViewRepresentable {
-    @SwiftUI.Binding var value: Binding
+struct ShortcutButton: View {
     @ObservedObject var model: Model
+    let slot: Model.ShortcutSlot
 
-    final class Recorder: NSButton {
-        var update: ((NSEvent?) -> Void)?
-        override var acceptsFirstResponder: Bool { true }
-        override func keyDown(with event: NSEvent) { update?(event) }
-        override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            if window?.firstResponder === self, update != nil {
-                update?(event)
-                return true
+    var body: some View {
+        let current = slot == .dictation ? model.keys : model.pasteKey
+        let recording = model.capturing == slot
+        HStack(spacing: 6) {
+            Button {
+                model.captureShortcut(slot)
+            } label: {
+                Label(recording ? "请按下快捷键…" : current?.label ?? "选择快捷键", systemImage: "keyboard")
+                    .frame(minWidth: 134)
             }
-            return super.performKeyEquivalent(with: event)
-        }
-        override func resignFirstResponder() -> Bool {
-            update?(nil)
-            return super.resignFirstResponder()
-        }
-    }
-    final class Coordinator: NSObject {
-        var owner: ShortcutButton
-        init(_ owner: ShortcutButton) { self.owner = owner }
-        @MainActor @objc func begin(_ sender: Recorder) {
-            sender.window?.makeFirstResponder(sender)
-            owner.model.recordingKey = true
-            sender.title = "请按下快捷键…"
-            sender.update = { [weak self, weak sender] event in
-                guard let self, let sender else { return }
-                if let event, event.keyCode != 53 {
-                    let binding = Binding(event: event)
-                    if !binding.valid {
-                        sender.title = "请使用组合键或功能键"
-                        NSSound.beep()
-                        return
+            .buttonStyle(.bordered)
+            .tint(recording ? .accentColor : nil)
+            Menu {
+                Section("单键") {
+                    ForEach(Binding.functionKeys, id: \.self) { code in
+                        let key = Binding(key: code, flags: 0)
+                        Button(key.label) { model.chooseShortcut(key, for: slot) }
                     }
-                    self.owner.value = binding
                 }
-                sender.update = nil
-                self.owner.model.recordingKey = false
-                sender.title = self.owner.value.label
+                Section("组合键") {
+                    ForEach(Binding.presets, id: \.flags) { key in
+                        Button(key.label) { model.chooseShortcut(key, for: slot) }
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
             }
-        }
-    }
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeNSView(context: Context) -> Recorder {
-        let b = Recorder(
-            title: value.label, target: context.coordinator, action: #selector(Coordinator.begin(_:)))
-        b.bezelStyle = .rounded
-        return b
-    }
-    func updateNSView(_ button: Recorder, context: Context) {
-        context.coordinator.owner = self
-        if button.update == nil { button.title = value.label }
+            .menuIndicator(.hidden).fixedSize().help("从列表选择快捷键")
+            .accessibilityLabel("从列表选择快捷键")
+        }.onDisappear { if model.capturing == slot { model.endCapture() } }
     }
 }
 
@@ -290,8 +270,8 @@ struct RootView: View {
                 Text("按住说话").tag(true)
                 Text("按键切换").tag(false)
             }.pickerStyle(.segmented)
-            LabeledContent("录音快捷键") { ShortcutButton(value: $m.keys, model: m).frame(width: 200) }
-            Text("点击快捷键后按下组合键，或单独使用功能键。按 Esc 取消。").font(.caption).foregroundStyle(.secondary)
+            LabeledContent("录音快捷键") { ShortcutButton(model: m, slot: .dictation) }
+            Text("点按后录入组合键，或从列表选功能键。若按键调节音量或亮度，请同时按住 Fn。Esc 取消。").font(.caption).foregroundStyle(.secondary)
         }
     }
     var micPicker: some View {
@@ -353,11 +333,9 @@ struct RootView: View {
                         "粘贴上次听写",
                         isOn: SwiftUI.Binding(
                             get: { m.pasteKey != nil },
-                            set: { m.pasteKey = $0 ? Binding(key: 101, flags: 0) : nil }))
+                            set: { m.pasteKey = $0 ? Binding(key: m.keys.key == 101 ? 109 : 101, flags: 0) : nil }))
                     if m.pasteKey != nil {
-                        ShortcutButton(
-                            value: SwiftUI.Binding(
-                                get: { m.pasteKey ?? Binding() }, set: { m.pasteKey = $0 }), model: m)
+                        LabeledContent("粘贴快捷键") { ShortcutButton(model: m, slot: .paste) }
                     }
                     Button("保存并启用快捷键") { m.enable() }.buttonStyle(.borderedProminent)
                 }

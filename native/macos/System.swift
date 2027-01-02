@@ -7,19 +7,25 @@ import CoreAudio
 struct Binding: Codable, Equatable {
     var key = 49
     var flags = Int(optionKey | shiftKey)
+    static let functionKeys = [
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
+    ]
+    static let presets = [Binding(), Binding(key: 49, flags: Int(controlKey | optionKey)),
+                          Binding(key: 49, flags: Int(controlKey | shiftKey))]
     static let keys: [Int: String] = {
         var k = [49: "空格"]
-        for (i, code) in [
-            122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
-        ].enumerated() { k[code] = "F\(i+1)" }
+        for (i, code) in functionKeys.enumerated() { k[code] = "F\(i+1)" }
         for (i, s) in "ASDFHGZXCV_BQWERYT123465_9_078_OU_IP_LJ_K_NM".enumerated() where s != "_" {
             k[i] = String(s)
+        }
+        for (code, name) in [24:"=", 27:"-", 30:"]", 33:"[", 39:"'", 41:";", 42:"\\", 43:",", 44:"/", 47:".", 50:"`"] {
+            k[code] = name
         }
         return k
     }()
     var valid: Bool {
-        guard let name = Self.keys[key] else { return false }
-        return (name.count > 1 && name.hasPrefix("F")) || flags != 0
+        guard Self.keys[key] != nil, flags & ~Int(controlKey | optionKey | shiftKey | cmdKey) == 0 else { return false }
+        return Self.functionKeys.contains(key) || flags != 0
     }
     var label: String {
         var s = ""
@@ -67,6 +73,7 @@ final class Hotkeys {
             }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
     func register(_ shortcut: Binding, _ paste: Binding?) throws {
+        guard shortcut != paste else { throw ServiceError.message("录音和粘贴不能使用相同的快捷键。") }
         clear()
         for (i, item) in [shortcut, paste].enumerated() {
             guard let b = item else { continue }

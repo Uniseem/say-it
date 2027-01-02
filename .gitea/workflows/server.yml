@@ -29,7 +29,7 @@ jobs:
           (cd web && npm ci && npm run build)
           mkdir -p build/linux
           echo "$BUILD_SHA" > build/linux/commit.txt
-          echo "0.1.1" > build/linux/version.txt
+          echo "0.1.2" > build/linux/version.txt
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o build/linux/say-it-server ./cmd/server
           build/linux/say-it-server -help
           tar -czf Say-It-Server-linux-amd64.tar.gz -C build/linux say-it-server commit.txt version.txt

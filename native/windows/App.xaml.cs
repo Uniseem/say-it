@@ -13,6 +13,8 @@ namespace SayIt;
 
 public partial class App : Application
 {
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
     private Desktop? desktop;
     public App() => InitializeComponent();
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -32,6 +34,7 @@ public partial class App : Application
             }
             return;
         }
+        SetCurrentProcessExplicitAppUserModelID("Uniseem.SayIt");
         desktop = new Desktop();
         desktop.Activate();
     }
@@ -124,6 +127,13 @@ internal sealed partial class Desktop : Window
         if (icon.ReadUInt32()!=0x10000 || icon.ReadUInt16()<10) throw new InvalidDataException("Missing icon sizes");
         if (Service.Normalize("localhost：8790/") != "https://localhost:8790") throw new InvalidOperationException("Address normalization");
         if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");
+        if (KeyLabel(65,0)!=null || KeyLabel(16,0)!=null || KeyLabel(32,0)!=null)
+            throw new InvalidOperationException("Unsafe single key");
+        for(int code=112;code<=131;code++)
+            if (ParseKey(KeyLabel(code,0)!)!=(0u,code)) throw new InvalidOperationException("Function key");
+        foreach(int code in new[]{32,48,65,90,112})
+            for(uint flags=1;flags<=15;flags++)
+                if(ParseKey(KeyLabel(code,flags)!)!=(flags,code)) throw new InvalidOperationException("Shortcut round trip");
         var system = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "SayItSystem.dll"));
         foreach (var symbol in new[] { "focusTarget", "clipboardText", "initTray", "destroyTray" }) NativeLibrary.GetExport(system, symbol);
         foreach (var language in new[] { "zh-Hans", "en" })

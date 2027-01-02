@@ -30,10 +30,11 @@ struct Device: Codable {
 }
 
 @MainActor final class Model: ObservableObject {
+    private let preferences: UserDefaults
     @Published var device: Device {
         didSet {
             if let data = try? JSONEncoder().encode(device) {
-                UserDefaults.standard.set(data, forKey: "device")
+                preferences.set(data, forKey: "device")
             }
         }
     }
@@ -56,7 +57,10 @@ struct Device: Codable {
     @Published var level = 0.0
     @Published var keys = Binding()
     @Published var pasteKey: Binding?
-    @Published var recordingKey = false
+    @Published var capturing: ShortcutSlot?
+    var recordingKey: Bool { capturing != nil }
+    private var shortcutMonitor: Any?
+    private var resignObserver: NSObjectProtocol?
     @Published var stage = ""
     @Published var display = ""
     @Published var previous = ""
@@ -84,8 +88,9 @@ struct Device: Codable {
     var timer: Timer?, syncTimer: Timer?, prefTask: Task<Void, Never>?
     var compact: Bool { setup < 5 }
     var language: String { settings.Language.isEmpty ? "zh-Hans" : settings.Language }
-    init() {
-        let data = UserDefaults.standard.data(forKey: "device") ?? Data()
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        let data = preferences.data(forKey: "device") ?? Data()
         let v = (try? JSONDecoder().decode(Device.self, from: data)) ?? Device()
         device = v
         keys = v.shortcut
@@ -299,30 +304,89 @@ struct Device: Codable {
             if setup == 2 { setup = 3 }
         }
     }
-    func enable() {
-        guard speech == nil, ready else { return }
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, AXIsProcessTrusted() else {
-            access()
-            message = "请完成授权后再次启用。"
+    enum ShortcutSlot { case dictation, paste }
+
+    func captureShortcut(_ slot: ShortcutSlot) {
+        guard speech == nil else { message = "请先结束本次听写。"; return }
+        endCapture()
+        message = ""
+        capturing = slot
+        // A registered Carbon hotkey would consume the key before the recorder sees it.
+        hotkeys.clear()
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let slot = self.capturing else { return event }
+            guard event.type == .keyDown else {
+                self.endCapture()
+                return event
+            }
+            if event.isARepeat { return nil }
+            if event.keyCode == 53 { self.endCapture(); return nil }
+            self.chooseShortcut(Binding(event: event), for: slot)
+            return nil
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: NSApp.keyWindow, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.endCapture() }
+        }
+    }
+    func endCapture() {
+        guard capturing != nil else { return }
+        if let monitor = shortcutMonitor { NSEvent.removeMonitor(monitor) }
+        if let observer = resignObserver { NotificationCenter.default.removeObserver(observer) }
+        shortcutMonitor = nil
+        resignObserver = nil
+        capturing = nil
+        restoreShortcuts()
+    }
+    private func restoreShortcuts() {
+        guard active else { return }
+        do { try hotkeys.register(device.shortcut, device.paste) }
+        catch { active = false; message = error.localizedDescription; refreshTray() }
+    }
+    func chooseShortcut(_ binding: Binding, for slot: ShortcutSlot) {
+        guard binding.valid else {
+            message = "单键请选择 F1 到 F20，或按下修饰键和另一个键。"
             return
         }
+        guard (slot == .dictation ? pasteKey : keys) != binding else {
+            message = "录音和粘贴不能使用相同的快捷键。"
+            return
+        }
+        message = ""
+        endCapture()
+        if slot == .dictation { keys = binding } else { pasteKey = binding }
+    }
+    func applyShortcuts(activate: Bool = true) throws {
+        endCapture()
+        do { try hotkeys.register(keys, pasteKey) }
+        catch { restoreShortcuts(); throw error }
+        device.shortcut = keys
+        device.paste = pasteKey
+        if !activate { hotkeys.clear() }
+        active = activate
+        refreshTray()
+    }
+    func enable() {
+        guard speech == nil, ready else { return }
         do {
-            try hotkeys.register(keys, pasteKey)
-            device.shortcut = keys
-            device.paste = pasteKey
-            active = true
+            let authorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && AXIsProcessTrusted()
+            try applyShortcuts(activate: authorized)
+            guard authorized else {
+                message = "已保存快捷键，请完成授权后再次启用。"
+                access()
+                return
+            }
             message = "已启用 " + keys.label
-            refreshTray()
             if setup == 3 { setup = 4 }
         } catch {
-            active = false
             message = error.localizedDescription
-            refreshTray()
         }
     }
     func pause() {
-        hotkeys.clear()
         active = false
+        endCapture()
+        hotkeys.clear()
         refreshTray()
     }
     func test() {

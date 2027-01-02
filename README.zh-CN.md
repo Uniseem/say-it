@@ -21,6 +21,10 @@ make server
 
 ## 桌面端
 
+macOS 请打开 DMG，把 Say It 拖到「应用程序」，然后从该目录打开。更新时先退出旧版，再替换应用。Windows 使用 `Say-It-Windows-x64-Setup.exe` 安装到当前用户目录，安装程序会创建开始菜单快捷方式和卸载入口。ZIP 为便携版，解压不会创建快捷方式。
+
+录入快捷键时，单独按 F1 到 F20，或按住修饰键再按主键。Mac 上可直接从列表选择功能键。若键盘默认调节音量或亮度，使用功能键时同时按住 Fn。按 Esc 取消，录音和粘贴须选择不同的快捷键。
+
 构建桌面端需要 Python 3、Rust、Cargo 和平台原生工具。两端均无需安装 Go。构建脚本会下载[固定版本的 TinyASR 源码和模型](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31)，核对 Git 对象 ID 并编译动态库。随附的本地模型覆盖简体中文、繁体中文、英语、俄语和乌克兰语。
 
 [应用图标](assets/SayIt.svg)和[小尺寸图标](assets/SayIt-small.svg)的源文件为 SVG。在 macOS 上运行 `make icons` 可重新生成两端和管理后台使用的 ICNS、多尺寸 ICO 和 PNG。

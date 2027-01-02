@@ -21,6 +21,10 @@ The server binds to loopback by default. Use `-listen`, `-cert` and `-key` for H
 
 ## Desktop
 
+On macOS, open the DMG, drag Say It to Applications and launch the installed copy. Quit the old version before replacing it. On Windows, run `Say-It-Windows-x64-Setup.exe` for a per-user installation with a Start menu shortcut and an uninstaller. Extracting the portable ZIP creates no shortcuts.
+
+To record a shortcut, press F1 through F20 or hold a modifier and press the main key. On Mac, you can also pick a function key from the menu. Hold Fn when using function keys if your keyboard normally controls volume or brightness. Escape cancels recording. Use different shortcuts for dictation and paste.
+
 Desktop builds use Python 3, Rust with Cargo and the native platform tools. Neither desktop client requires Go. The build fetches the [pinned TinyASR source and model packs](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31), checks Git blob IDs and builds the native library. The included packs cover Simplified and Traditional Chinese, English, Russian and Ukrainian.
 
 The [app icon](assets/SayIt.svg) and [small icon](assets/SayIt-small.svg) are SVG sources. Run `make icons` on macOS to regenerate the ICNS, multi-size ICO and PNGs for the desktop apps and console.

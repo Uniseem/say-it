@@ -2,8 +2,52 @@ import AppKit
 
 // Exercise the production insertion path without reading a real input field or clipboard.
 @main @MainActor enum InsertionCheck {
+    static func shortcuts() throws {
+        let suite = "cc.uniseem.sayit.test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = Model(preferences: defaults)
+        defer { model.pause() }
+        func press(_ code: Int, _ flags: NSEvent.ModifierFlags = []) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: UInt16(code))!
+            NSApp.sendEvent(event)
+        }
+        model.captureShortcut(.dictation)
+        press(0)
+        precondition(model.recordingKey)
+        for (i, code) in Binding.functionKeys.enumerated() {
+            model.captureShortcut(.dictation)
+            press(code, .function)
+            precondition(!model.recordingKey && model.keys.label == "F\(i + 1)")
+        }
+        try model.applyShortcuts(activate: false)
+        precondition(!model.active && Model(preferences: defaults).keys.label == "F20")
+        model.captureShortcut(.dictation)
+        press(49, [.control, .option])
+        precondition(model.keys.label == "⌃⌥空格")
+        model.captureShortcut(.paste)
+        press(49, [.control, .option])
+        precondition(model.recordingKey && model.pasteKey == nil)
+        press(53)
+        precondition(!model.recordingKey && model.pasteKey == nil)
+        model.captureShortcut(.dictation)
+        press(0, [.command, .control, .option, .shift])
+        try model.applyShortcuts()
+        precondition(model.active && Model(preferences: defaults).keys == model.keys)
+        model.captureShortcut(.paste)
+        press(90, .function)
+        try model.applyShortcuts()
+        precondition(Model(preferences: defaults).pasteKey?.label == "F20")
+        model.captureShortcut(.dictation)
+        model.endCapture()
+        precondition(model.active && !model.recordingKey)
+        print("PASS: local key events, 20 function keys, chords, conflicts, cancellation and preferences")
+    }
     static func main() async {
         _ = NSApplication.shared
+        try! shortcuts()
         let model = Model()
         let caret = Target(pid: 7, identity: 11, start: 2)
         let object = Target(pid: 7, identity: 11, start: 2, length: 1, text: "\u{fffc}")

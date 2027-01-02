@@ -3,12 +3,16 @@
 <plist version="1.0">
 <dict>
  <key>CFBundleName</key><string>Say It</string>
+ <key>CFBundleDisplayName</key><string>Say It</string>
+ <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+ <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+ <key>LSMinimumSystemVersion</key><string>13.0</string>
  <key>CFBundleExecutable</key><string>sayit</string>
  <key>CFBundleIdentifier</key><string>cc.uniseem.sayit</string>
  <key>CFBundlePackageType</key><string>APPL</string>
  <key>CFBundleIconFile</key><string>SayIt.icns</string>
- <key>CFBundleShortVersionString</key><string>0.1.1</string>
- <key>CFBundleVersion</key><string>2</string>
+ <key>CFBundleShortVersionString</key><string>0.1.2</string>
+ <key>CFBundleVersion</key><string>3</string>
  <key>NSHighResolutionCapable</key><true/>
  <key>NSMicrophoneUsageDescription</key><string>Say It uses your microphone for dictation and voice edits when you trigger recording.</string>
 </dict>
