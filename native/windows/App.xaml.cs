@@ -46,7 +46,7 @@ internal sealed class Device
     public string Style {get;set;} = "正式";
     public string Format {get;set;} = "纯文本";
     public string Mic {get;set;} = "系统默认";
-    public string Shortcut {get;set;} = "Shift+W";
+    public string Shortcut {get;set;} = "~+1";
     public bool ShortcutsPaused {get;set;}
     public string Paste {get;set;} = "";
     public bool Hold {get;set;} = true;
@@ -118,7 +118,12 @@ internal sealed partial class Desktop : Window
             });
         };
         debounce.Tick+=async (_,_)=>{debounce.Stop();await SavePreference();};
-        if (!verify) { sync.Start();poll.Start(); }
+        if (!verify) {
+            sync.Start();poll.Start();
+            updateTimer.Tick+=async (_,_)=>await CheckRelease();
+            updateTimer.Start();
+            _=CheckRelease();
+        }
         if (!verify && config.RememberLocal)
         {
             try { EnterLocal(Profile.Load().Models); }
@@ -162,7 +167,7 @@ internal sealed partial class Desktop : Window
         using var icon = new BinaryReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory,"SayIt.ico")));
         if (icon.ReadUInt32()!=0x10000 || icon.ReadUInt16()<10) throw new InvalidDataException("Missing icon sizes");
         if (Service.Normalize("localhost：27863/") != "https://localhost:27863") throw new InvalidOperationException("Address normalization");
-        if (ParseKey(new Device().Shortcut)!=(4u,87) || ParseKey("Ctrl+Shift+,")!=(6u,188))
+        if (ParseKey(new Device().Shortcut)!=(GravePrefix,49) || ParseKey("Shift+W")!=(4u,87) || ParseKey("Ctrl+Shift+,")!=(6u,188))
             throw new InvalidOperationException("Shortcut defaults");
         if (ParseKey("Alt+Shift+Space") != (5u,32)) throw new InvalidOperationException("Shortcut");
         if (KeyLabel(65,0)!=null || KeyLabel(16,0)!=null || KeyLabel(32,0)!=null)
@@ -265,7 +270,15 @@ internal sealed partial class Desktop : Window
         var ix=Array.IndexOf(pages,target);if(ix>=0)nav.SelectedItem=nav.MenuItems[ix];
         page=target;notice.IsOpen=false;practice=null;
         body.Children.Clear();scroll.ChangeView(0,0,null,true);
-        Add(Label(target=="欢迎"?"Say It":target,27));Add(notice);
+        var header=Add(new Grid{ColumnSpacing=10});
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        header.Children.Add(Label(target=="欢迎"?"Say It":target,27));
+        updateButton=Btn(updateLabel,UpdateClick,true);
+        SetUpdateLabel(updateLabel);
+        Grid.SetColumn(updateButton,1);
+        header.Children.Add(updateButton);
+        Add(notice);
         switch(target){
             case "欢迎":
                 Add(new Microsoft.UI.Xaml.Controls.Image{
@@ -277,7 +290,7 @@ internal sealed partial class Desktop : Window
                 Add(Btn("数据与权限",()=>Go("数据与权限")));break;
             case "登录":
                 var address=Add(new TextBox{Header="服务地址",Text=config.Address,PlaceholderText="https://example.com"});
-                Add(Label("支持域名、IP 地址和自定义端口。首次部署请先在管理后台设置密码。"));
+                Add(Label("支持域名、IP 地址和自定义端口。请使用部署时设置的服务密码。"));
                 var password=Add(new PasswordBox{Header="登录密码"});
                 Add(Label("连接后同步模型密钥和词典。云端已有的密钥会覆盖本机对应配置，空缺的密钥由本机补齐。"));
                 Actions(Btn("本地模式",()=>Go("本地模式")),Btn("打开管理后台",()=>{try{Open(Service.Normalize(address.Text));}catch{Status("请检查服务地址",true);}}),
@@ -377,6 +390,7 @@ internal sealed partial class Desktop : Window
                 Add(Label("连接自托管服务后，转录、成稿和选区默认保留 7 天，实际期限以管理后台为准。"));
                 Add(Btn("返回",()=>Go(connected?"服务与同步":"登录")));break;
             case "使用指南":
+                Row("版本更新","查看 GitHub 正式版",()=>Open("https://github.com/Uniseem/say-it/releases/latest"));
                 Row("试用听写和选区修改","按 Esc 取消",()=>Go("练习听写"));Row("无法录音","检查设备",()=>Go("输入设备"));
                 Add(Label("网络中断时可继续说话，结束后自动重传。普通听写可手动使用本地结果。焦点变化时点击复制，再手动粘贴。"));break;
             default:Writing(target);break;

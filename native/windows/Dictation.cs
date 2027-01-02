@@ -75,9 +75,12 @@ internal sealed partial class Desktop
         [186]=";",[187]="=",[188]=",",[189]="-",[190]=".",[191]="/",[192]="`",[219]="[",[220]="\\",[221]="]",[222]="'",
         [226]="OEM102"
     };
+    private const uint GravePrefix=16;
+    [DllImport("SayItSystem")] static extern int bindGrave(int command);
     private static (uint flags,int key) ParseKey(string key)
     {
         var parts=key.ToUpperInvariant().Split('+',StringSplitOptions.TrimEntries);
+        if(parts.Length==2 && (parts[0]=="~" || parts[0]=="\u0060") && parts[1]=="1")return(GravePrefix,49);
         uint flags=0;
         foreach(var s in parts[..^1])flags|=s switch{"ALT"=>1u,"CTRL"=>2u,"SHIFT"=>4u,"WIN"=>8u,_=>throw new FormatException()};
         string end=parts[^1];
@@ -98,7 +101,7 @@ internal sealed partial class Desktop
         return ((flags&2)!=0?"Ctrl+":"")+((flags&1)!=0?"Alt+":"")+((flags&4)!=0?"Shift+":"")+((flags&8)!=0?"Win+":"")+main;
     }
     private void Shortcut(bool record){
-        Add(Label("默认按住 Shift+W。支持 F1 到 F20 单键或修饰键加字母、数字、标点等主键。启用后，匹配的按键由 Say It 接收。"));
+        Add(Label("默认按住左上角波浪键，再按主键区的 1，无需 Shift。松开 1 结束，切换模式再按一次组合结束。支持 F1 到 F20 单键或修饰键加字母、数字、标点等主键。启用后，匹配的按键由 Say It 接收。"));
         var binding=Add(new TextBox{Header="快捷键",Text=record?config.Shortcut:config.Paste});
         var capture=Add(new Button{Content="录入按键"});
         bool listening=false, resume=false;
@@ -123,11 +126,11 @@ internal sealed partial class Desktop
             if(!listening)return;
             int code=(int)e.Key;
             uint flags=Modifiers();
-            if(code==9 && flags==0)return;
+            if(code==192 && flags==0){e.Handled=true;return;}
             e.Handled=true;
             if(code==27 && flags==0){FinishCapture();return;}
             if(code is 16 or 17 or 18 or 91 or 92 or >=160 and <=165)return;
-            var label=KeyLabel(code,flags);
+            var label=code==49 && flags==0 && GetAsyncKeyState(192)<0 ? "~+1" : KeyLabel(code,flags);
             if(label==null){Status("单键请使用 F1 到 F20，或选择组合键。",true);return;}
             binding.Text=label;
             notice.IsOpen=false;
@@ -135,6 +138,7 @@ internal sealed partial class Desktop
         };
         var mode=Add(Pick(new[]{"按住说话","按键切换"},config.Hold?"按住说话":"按键切换",_=>{}));
         if(!record)mode.Visibility=Visibility.Collapsed;
+        else Add(Btn("恢复默认",()=>{FinishCapture();binding.Text="~+1";mode.SelectedIndex=0;}));
         Actions(Btn("保存快捷键",()=>{
             try{
                 string value=binding.Text.Trim();
@@ -164,18 +168,18 @@ internal sealed partial class Desktop
         var binding=ParseKey(config.Shortcut);
         var paste=config.Paste==""?(0u,0):ParseKey(config.Paste);
         key=binding.key;requiredFlags=binding.flags;
-        if(!RegisterHotKey(hwnd,10,binding.flags|0x4000,key))return false;
-        if(paste.Item2!=0&&!RegisterHotKey(hwnd,11,paste.Item1|0x4000,paste.Item2)){Unbind();return false;}
+        if(binding.flags==GravePrefix ? bindGrave(10)==0 : !RegisterHotKey(hwnd,10,binding.flags|0x4000,key))return false;
+        if(paste.Item2!=0 && (paste.Item1==GravePrefix ? bindGrave(11)==0 : !RegisterHotKey(hwnd,11,paste.Item1|0x4000,paste.Item2))){Unbind();return false;}
         return active=true;
     }
-    private void Unbind(){UnregisterHotKey(hwnd,10);UnregisterHotKey(hwnd,11);active=pressed=false;}
+    private void Unbind(){bindGrave(0);UnregisterHotKey(hwnd,10);UnregisterHotKey(hwnd,11);active=pressed=false;}
     private void Toggle(){
         if(session!=null||!connected)return;
         if(active)Unbind();else if(!Bind()){Status("快捷键已占用，请重新选择。",true);return;}
         config.ShortcutsPaused=!active;config.Save();
         Go("首页");
     }
-    private void Cleanup(){quitting=true;Unbind();EndTest();Cancel();destroyTray();overlay.Close();}
+    private void Cleanup(){quitting=true;updateTimer.Stop();transfer?.Cancel();Unbind();EndTest();Cancel();destroyTray();overlay.Close();}
     private void Command(int cmd){
         if(cmd==1){AppWindow.Show();Activate();return;}
         if(cmd==4){Cleanup();Close();return;}
@@ -185,6 +189,7 @@ internal sealed partial class Desktop
             if(session==null&&last!=""&&GetForegroundWindow()!=hwnd&&focusTarget(1,new StringBuilder(8100),8100)==1)Paste(last);
             return;
         }
+        if(cmd==12){if(pressed&&config.Hold)Stop();pressed=false;return;}
         if(cmd!=10||pressed||!active)return;
         pressed=true;
         if(session==null)Start();else if(!config.Hold)Stop();
@@ -217,7 +222,7 @@ internal sealed partial class Desktop
         Panel();current.Begin();
     }
     private void Tick(){
-        if(pressed&&(GetAsyncKeyState(key)>=0 || (Modifiers()&requiredFlags)!=requiredFlags)){pressed=false;if(config.Hold)Stop();}
+        if(pressed&&requiredFlags!=GravePrefix&&(GetAsyncKeyState(key)>=0 || (Modifiers()&requiredFlags)!=requiredFlags)){pressed=false;if(config.Hold)Stop();}
         if(test!=null){
             try{test.Read(b=>{if(meter!=null)meter.Value=Peak(b);});}catch{EndTest();}
             if((DateTime.UtcNow-testStarted).TotalSeconds>=12)EndTest();
@@ -303,7 +308,7 @@ internal sealed partial class Desktop
                 if(!confirmed)s.Finish("copy");
                 confirmed=true;
                 Panel(notice:true);
-                await Task.Delay(800);
+                await Task.Delay(1600);
                 if(s==session)Cancel();
                 return;
             }

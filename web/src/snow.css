@@ -1044,16 +1044,6 @@ td:last-child .button:hover {
   display: grid;
   gap: 24px;
 }
-.setup-head a,
-.auth a {
-  font-size: 13px;
-  color: var(--muted);
-  text-decoration: none;
-}
-.setup-head a:hover,
-.auth a:hover {
-  color: var(--ink);
-}
 .setup-steps {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

@@ -105,7 +105,9 @@ func launch(ctx context.Context, bins executables) (*lane, error) {
 			l.close()
 		}
 	}()
-	srv := exec.CommandContext(ctx, bins.server, "-listen", "127.0.0.1:0", "-data", root)
+	pwd := make([]byte, 24)
+	rand.Read(pwd)
+	srv := exec.CommandContext(ctx, bins.server, "-password", base64.RawURLEncoding.EncodeToString(pwd), "-listen", "127.0.0.1:0", "-data", root)
 	l.server = srv
 	for _, item := range os.Environ() {
 		if !strings.HasPrefix(item, "SAYIT_") {
@@ -130,10 +132,8 @@ func launch(ctx context.Context, bins executables) (*lane, error) {
 	}
 	go io.Copy(io.Discard, reader)
 	l.cl.URL = "http://" + address
-	pwd := make([]byte, 24)
-	rand.Read(pwd)
 	var login struct{ Token string }
-	if e = l.cl.Call(ctx, "login", map[string]any{"Password": base64.RawURLEncoding.EncodeToString(pwd), "Setup": true, "Desktop": true}, &login); e != nil {
+	if e = l.cl.Call(ctx, "login", map[string]any{"Password": base64.RawURLEncoding.EncodeToString(pwd), "Desktop": true}, &login); e != nil {
 		return nil, e
 	}
 	l.cl.Token = login.Token

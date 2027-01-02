@@ -9,13 +9,17 @@ import Carbon.HIToolbox
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = Model(preferences: defaults)
         defer { model.pause() }
-        precondition(model.device.hold && model.keys.label == "⇧W")
+        precondition(model.device.hold && model.keys.label == "~+1")
         func press(_ code: Int, _ flags: NSEvent.ModifierFlags = []) {
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                 timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
                 isARepeat: false, keyCode: UInt16(code))!
             NSApp.sendEvent(event)
         }
+        model.captureShortcut(.dictation)
+        press(50)
+        press(18)
+        precondition(!model.recordingKey && model.keys == Binding())
         model.captureShortcut(.dictation)
         press(0)
         precondition(model.recordingKey)
@@ -58,7 +62,7 @@ import Carbon.HIToolbox
     static func interception() {
         let shift = Int(shiftKey)
         let comma = Binding(key: 43, flags: Int(controlKey | shiftKey))
-        var matcher = ShortcutMatcher(Binding(), comma)
+        var matcher = ShortcutMatcher(Binding(key:13,flags:shift), comma)
         var actions = [Int]()
         func send(_ id: UInt32, _ down: Bool) { actions.append(down ? Int(id) : -Int(id)) }
         func route(_ type: CGEventType, _ code: Int, _ flags: Int, repeatKey: Bool = false, secure: Bool = false) -> Bool {
@@ -84,11 +88,50 @@ import Carbon.HIToolbox
         matcher.interrupt(send: send)
         precondition(actions == [1,-1,1,-1,2,-2])
         precondition(!route(.keyUp, 43, 0))
+        matcher = ShortcutMatcher(Binding(),comma)
+        var replays=0
+        func chord(_ type:CGEventType,_ key:Int,_ repeating:Bool=false)->Bool {
+            matcher.route(type,key:key,flags:0,repeated:repeating,secure:false,replayGrave:{replays+=1},send:send)
+        }
+        actions.removeAll()
+        precondition(chord(.keyDown,50) && chord(.keyUp,50) && replays==1)
+        precondition(!chord(.keyDown,18) && !chord(.keyUp,18))
+        precondition(!chord(.keyDown,48) && !chord(.keyDown,13))
+        for first in [18,50] {
+            precondition(chord(.keyDown,50) && chord(.keyDown,50,true) && chord(.keyDown,18))
+            precondition(chord(.keyDown,18,true) && chord(.keyUp,first))
+            precondition(actions.last == (first==18 ? -1:1))
+            precondition(chord(.keyUp,first==18 ? 50:18))
+        }
+        precondition(actions==[1,-1,1,-1] && replays==1)
+        precondition(chord(.keyDown,50) && !chord(.keyDown,0) && chord(.keyUp,50) && replays==2)
+        precondition(!route(.keyDown,50,shift) && !route(.keyDown,50,0,secure:true))
+        print("PASS: grave + 1, both release orders, one trigger per chord and prefix replay")
         print("PASS: exact shortcut suppression, key-up order, repeats, secure input and interruption")
     }
     static func main() async {
         _ = NSApplication.shared
         try! shortcuts()
+        let file=DesktopRelease.Asset(name:DesktopRelease.package, digest:"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", size:3, state:"uploaded")
+        let latest=DesktopRelease(tag_name:"v0.1.10",draft:false,prerelease:false,assets:[file])
+        precondition(latest.candidate(after:"0.1.9") != nil && latest.candidate(after:"0.1.10") == nil)
+        precondition(DesktopRelease.version("0.1.11/invalid")==nil)
+        precondition(DesktopRelease(tag_name:"v0.2.0",draft:false,prerelease:true,assets:[file]).candidate(after:"0.1.5")==nil)
+        let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at:tmp,withIntermediateDirectories:false)
+        defer {try? FileManager.default.removeItem(at:tmp)}
+        let a=tmp.appendingPathComponent("old"), b=tmp.appendingPathComponent("new")
+        try! Data("abc".utf8).write(to:b)
+        try! DesktopRelease.verify(b,file)
+        for bad in ["ab","abd","abcd"] {
+            try! Data(bad.utf8).write(to:a)
+            precondition((try? DesktopRelease.verify(a,file))==nil)
+        }
+        try! DesktopRelease.swap(a,b)
+        precondition((try? String(contentsOf:a,encoding:.utf8))=="abc")
+        try! DesktopRelease.swap(a,b)
+        precondition((try? String(contentsOf:a,encoding:.utf8))=="abcd")
+        print("PASS: stable update selection, checksum, replacement and rollback")
         precondition(Device().style == "正式" && Settings.presets == ["正式","自然","简洁","文言文"])
         let styles = Settings(Styles:["id":Style(Name:"文言文",Instruction:"custom")])
         precondition(styles.key("文言文（自定义）") == "id" && styles.key("文言文") == "文言文")
@@ -171,7 +214,7 @@ import Carbon.HIToolbox
                 return clipboard
             }
             model.receive(Event(Kind: "result", Text: text), session)
-            for _ in 0..<200 {
+            for _ in 0..<320 {
                 if model.pasteNotice && noticeStarted == nil { noticeStarted = Date() }
                 if model.canCopy || model.speech == nil { break }
                 try! await Task.sleep(nanoseconds: 10_000_000)
@@ -185,7 +228,7 @@ import Carbon.HIToolbox
                 model.cancel()
             } else if keep {
                 precondition(model.speech == nil && !model.pasteNotice && model.stage == "可能没有插入，已复制到剪贴板")
-                precondition(noticeStarted != nil && Date().timeIntervalSince(noticeStarted!) >= 0.65)
+                precondition(noticeStarted != nil && Date().timeIntervalSince(noticeStarted!) >= 1.45)
             } else {
                 precondition(model.speech == nil && model.stage == "已插入")
             }
@@ -265,7 +308,7 @@ import Carbon.HIToolbox
         model.copyResult()
         model.copyResult()
         precondition(model.copied && writes == 2)
-        for _ in 0..<200 {
+        for _ in 0..<320 {
             if model.speech == nil { break }
             try! await Task.sleep(nanoseconds: 10_000_000)
         }

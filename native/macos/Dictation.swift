@@ -241,7 +241,7 @@ extension Model {
         stage = "可能没有插入，已复制到剪贴板"
         pasteNotice = true
         panel(true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
             if self?.speech === s { self?.cancel() }
         }
     }

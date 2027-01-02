@@ -95,19 +95,27 @@ func TestDeploymentHint(t *testing.T) {
 	ts := httptest.NewServer(a)
 	defer ts.Close()
 	c := client.Client{URL: ts.URL}
-	for _, tc := range []struct{ env, want string }{{"", "cli"}, {"compose", "compose"}, {"unknown", "cli"}} {
-		t.Setenv("SAYIT_DEPLOYMENT", tc.env)
-		var status M
-		if err := c.Call(t.Context(), "status", nil, &status); err != nil || status["setup"] != true || status["deployment"] != tc.want {
-			t.Fatal("incorrect first-run deployment hint", err)
+	password := "a temporary fixture"
+	if c.Call(t.Context(), "login", M{"Setup": true, "Password": password}, nil) == nil {
+		t.Fatal("remote initialization accepted")
+	}
+	for _, bad := range []string{"short", "        ", strings.Repeat("字", 25)} {
+		if a.Initialize([]byte(bad)) == nil {
+			t.Fatal("invalid password accepted")
 		}
 	}
-	if err := a.set("password", "fixture"); err != nil {
+	if err := a.Initialize([]byte(password)); err != nil {
 		t.Fatal(err)
 	}
-	var status M
-	if err := c.Call(t.Context(), "status", nil, &status); err != nil || status["setup"] != false || status["deployment"] != nil {
-		t.Fatal("unexpected deployment hint after setup", err)
+	if a.Initialize([]byte("second fixture")) == nil {
+		t.Fatal("existing password replaced")
+	}
+	for _, tc := range []struct{ env, want string }{{"", "cli"}, {"compose", "compose"}, {"unknown", "cli"}} {
+		t.Setenv("SAYIT_DEPLOYMENT", tc.env)
+		var response M
+		if err := c.Call(t.Context(), "login", M{"Password": password}, &response); err != nil || response["onboarding"] != tc.want {
+			t.Fatal("incorrect setup method", err)
+		}
 	}
 }
 
@@ -122,7 +130,10 @@ func TestSetupAndRevocation(t *testing.T) {
 	}
 	var res struct{ Token string }
 	init := M{"Setup": true, "Password": "a synthetic passphrase"}
-	if e := c.Call(ctx, "login", init, &res); e != nil {
+	if err := a.Initialize([]byte(init["Password"].(string))); err != nil {
+		t.Fatal(err)
+	}
+	if e := c.Call(ctx, "login", M{"Password": init["Password"]}, &res); e != nil {
 		t.Fatal(e)
 	}
 	c.Token = res.Token

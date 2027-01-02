@@ -5,6 +5,14 @@ import Carbon.HIToolbox
 struct ShortcutMatcher {
     let record: Binding
     let paste: Binding?
+    private var prefixDown = false
+    private var prefixUsed = false
+    private var chordAction: UInt32? {
+        if record.flags == Binding.gravePrefix { return 1 }
+        if paste?.flags == Binding.gravePrefix { return 2 }
+        return nil
+    }
+    var handlesChord: Bool { chordAction != nil }
     private var held: [Int: UInt32] = [:]
 
     init(_ record: Binding, _ paste: Binding?) {
@@ -13,11 +21,37 @@ struct ShortcutMatcher {
     }
 
     mutating func route(_ type: CGEventType, key: Int, flags: Int, repeated: Bool,
-                        secure: Bool, send: (UInt32, Bool) -> Void) -> Bool {
+                        secure: Bool, replayGrave: () -> Void = {}, send: (UInt32, Bool) -> Void) -> Bool {
+        if let id = chordAction {
+            if type == .keyDown, key == kVK_ANSI_Grave {
+                if prefixDown { return true }
+                if !secure && !repeated && flags == 0 {
+                    prefixDown = true
+                    prefixUsed = false
+                    return true
+                }
+            }
+            if prefixDown, type == .keyUp, key == kVK_ANSI_Grave {
+                prefixDown = false
+                if !prefixUsed && !secure { replayGrave() }
+                return true
+            }
+            if prefixDown, type == .keyDown, key == kVK_ANSI_1, flags == 0, !secure, !repeated, held[key] == nil {
+                if prefixUsed { held[key]=0;return true }
+                prefixUsed = true
+                held[key] = id
+                send(id, true)
+                return true
+            }
+            if prefixDown && !prefixUsed && (type == .keyDown || type == .flagsChanged) {
+                prefixUsed = true
+                if !secure { replayGrave() }
+            }
+        }
         if type == .flagsChanged {
             for (code, id) in held where id != 0 {
                 let required = id == 1 ? record.flags : (paste?.flags ?? 0)
-                if flags & required != required {
+                if required != Binding.gravePrefix && flags & required != required {
                     // The main key is still down. Consume its repeats until its physical release.
                     held[code] = 0
                     send(id, false)
@@ -44,6 +78,8 @@ struct ShortcutMatcher {
     }
 
     mutating func interrupt(send: (UInt32, Bool) -> Void) {
+        prefixDown = false
+        prefixUsed = false
         for id in held.values where id != 0 { send(id, false) }
         held.removeAll()
     }
@@ -102,10 +138,20 @@ final class Hotkeys {
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.pasteMarker { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
-        if type != .flagsChanged && code != matcher?.record.key && code != matcher?.paste?.key { return false }
+        if matcher?.handlesChord != true && type != .flagsChanged && code != matcher?.record.key && code != matcher?.paste?.key { return false }
         return matcher?.route(type, key: code, flags: Binding.modifiers(event.flags),
                               repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-                              secure: IsSecureEventInputEnabled(), send: action) ?? false
+                              secure: IsSecureEventInputEnabled(), replayGrave: Self.replayGrave, send: action) ?? false
+    }
+
+    // An unmodified grave key remains pending until it is released or paired with 1.
+    private static func replayGrave() {
+        for down in [true,false] {
+            let event = CGEvent(keyboardEventSource:nil,virtualKey:CGKeyCode(kVK_ANSI_Grave),keyDown:down)
+            event?.flags = []
+            event?.setIntegerValueField(.eventSourceUserData,value:pasteMarker)
+            event?.post(tap:.cghidEventTap)
+        }
     }
 
     func clear() {

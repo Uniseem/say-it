@@ -6,7 +6,7 @@ One self-hosted instance serves one person across their Mac and Windows devices.
 
 ## First connection
 
-1. On the first Web login, the owner sets and confirms the instance password. Permit initialization only once, even if two setup pages are open. Complete setup before exposing the server publicly.
+1. Set the initial password before listening. Compose requires a password. On the CLI, prompt on first start or accept `-password`. Preserve the saved password on restart and reject remote initialization.
 2. In the Web console, configure Alibaba Cloud Model Studio for Qwen-Audio-4 speech recognition and enter the DeepSeek configuration. Both are required. The setup page shows connection and capability checks for each.
 3. The desktop sign-in form asks only for the server address and password. Select the primary language in the Web console or during desktop onboarding, then choose the microphone and shortcut and try [dictation](dictation.md).
 

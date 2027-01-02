@@ -7,6 +7,7 @@ import CoreAudio
 struct Binding: Codable, Equatable {
     var key: Int
     var flags: Int
+    static let gravePrefix = 1 << 24
     static let functionKeys = [
         122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
     ]
@@ -31,16 +32,18 @@ struct Binding: Codable, Equatable {
         return k
     }()
     var valid: Bool {
+        if flags == Self.gravePrefix { return key == kVK_ANSI_1 }
         guard Self.keys[key] != nil, flags & ~Int(controlKey | optionKey | shiftKey | cmdKey) == 0 else { return false }
         return Self.functionKeys.contains(key) || flags != 0
     }
     var label: String {
+        if flags == Self.gravePrefix { return "~+1" }
         var s = ""
         for (code, text) in [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
         where flags & Int(code) != 0 { s += text }
         return s + (Self.keys[key] ?? "")
     }
-    init(key: Int = kVK_ANSI_W, flags: Int = Int(shiftKey)) {
+    init(key: Int = kVK_ANSI_1, flags: Int = Binding.gravePrefix) {
         self.key = key
         self.flags = flags
     }

@@ -34,8 +34,7 @@ jobs:
           python3 scripts/codex/bundle.py build/linux
           build/linux/say-it-server -help
           python3 scripts/qa/deployment.py build/linux/say-it-server
-          cp web/public/Say-It-Setup.html build/linux/
-          tar -czf Say-It-Server-linux-amd64.tar.gz -C build/linux say-it-server codex Codex-LICENSE.txt Codex-NOTICE.txt commit.txt version.txt Say-It-Setup.html
+          tar -czf Say-It-Server-linux-amd64.tar.gz -C build/linux say-it-server codex Codex-LICENSE.txt Codex-NOTICE.txt commit.txt version.txt
           sha256sum Say-It-Server-linux-amd64.tar.gz > SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -77,6 +76,5 @@ jobs:
           path: |
             build/docker/Say-It-Docker-linux-amd64.tar.gz
             build/docker/compose.yaml
-            build/docker/Say-It-Setup.html
             build/docker/SHA256.txt
           if-no-files-found: error

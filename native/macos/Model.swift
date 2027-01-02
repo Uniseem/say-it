@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 enum Page: String, Identifiable, CaseIterable {
@@ -361,14 +362,21 @@ struct Device: Codable {
         capturing = slot
         // Let the recorder receive the currently assigned shortcut, too.
         hotkeys.clear()
-        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+        var prefixDown = false
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let slot = self.capturing else { return event }
+            if event.type == .keyUp {
+                if event.keyCode == kVK_ANSI_Grave && prefixDown { prefixDown=false; return nil }
+                return event
+            }
             guard event.type == .keyDown else {
                 self.endCapture()
                 return event
             }
             if event.isARepeat { return nil }
-            let binding = Binding(event: event)
+            var binding = Binding(event: event)
+            if binding.key == kVK_ANSI_Grave && binding.flags == 0 { prefixDown=true;return nil }
+            if prefixDown && binding.key == kVK_ANSI_1 && binding.flags == 0 { binding = Binding() }
             if binding.key == 53 && binding.flags == 0 { self.endCapture(); return nil }
             self.chooseShortcut(binding, for: slot)
             return nil

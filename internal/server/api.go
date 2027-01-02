@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"unicode/utf8"
 
 	"github.com/Uniseem/say-it/internal/asr"
 	. "github.com/Uniseem/say-it/internal/protocol"
@@ -46,6 +48,38 @@ func New(dir string, assets http.Handler) (*API, error) {
 func (a *API) Close()                             { a.db.Close() }
 func write(w http.ResponseWriter, n int, v any)   { w.WriteHeader(n); json.NewEncoder(w).Encode(v) }
 func fail(w http.ResponseWriter, n int, s string) { write(w, n, M{"error": s}) }
+func (a *API) Initialized() (bool, error) {
+	var exists bool
+	err := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM kv WHERE k='password')").Scan(&exists)
+	return exists, err
+}
+
+// Initialization must never replace a password, even if two processes share the volume.
+func (a *API) Initialize(password []byte) error {
+	if len(password) < 8 || len(password) > 72 || len(bytes.TrimSpace(password)) == 0 || !utf8.Valid(password) {
+		return errors.New("service password must contain 8 to 72 UTF-8 bytes and cannot be blank")
+	}
+	hash, err := bcrypt.GenerateFromPassword(password, 12)
+	if err != nil {
+		return err
+	}
+	result, err := a.db.Exec("INSERT OR IGNORE INTO kv(k,v) VALUES('password',?)", encode(string(hash)))
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return errors.New("service password is already configured")
+	}
+	return nil
+}
+
+func deployment() string {
+	if os.Getenv("SAYIT_DEPLOYMENT") == "compose" {
+		return "compose"
+	}
+	return "cli"
+}
+
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Password string
@@ -65,17 +99,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var hash string
-	if !a.get("password", &hash) {
-		if !b.Setup || len(b.Password) < 8 {
-			fail(w, 400, "请在 Web 后台设置至少 8 字节的密码")
-			return
-		}
-		h, e := bcrypt.GenerateFromPassword([]byte(b.Password), 12)
-		if e != nil || a.set("password", string(h)) != nil {
-			fail(w, 500, "无法初始化")
-			return
-		}
-	} else if b.Setup || bcrypt.CompareHashAndPassword([]byte(hash), []byte(b.Password)) != nil {
+	if b.Setup || !a.get("password", &hash) || bcrypt.CompareHashAndPassword([]byte(hash), []byte(b.Password)) != nil {
 		a.failures = append(a.failures, now)
 		fail(w, 401, "密码错误或已初始化")
 		return
@@ -85,7 +109,11 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	s := hex.EncodeToString(token)
 	a.tokens[s] = now.Add(30 * 24 * time.Hour)
 	a.devices[s] = b.Desktop
-	write(w, 200, M{"token": s})
+	response := M{"token": s}
+	if !b.Desktop && a.models().ASRKey == "" {
+		response["onboarding"] = deployment()
+	}
+	write(w, 200, response)
 }
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -115,16 +143,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 	if op == "status" {
-		var s string
-		first := !a.get("password", &s)
-		status := M{"setup": first}
-		if first {
-			status["deployment"] = "cli"
-			if os.Getenv("SAYIT_DEPLOYMENT") == "compose" {
-				status["deployment"] = "compose"
-			}
+		ready, err := a.Initialized()
+		if err != nil {
+			fail(w, 503, "无法读取服务状态")
+			return
 		}
-		write(w, 200, status)
+		write(w, 200, M{"setup": !ready})
 		return
 	}
 	if op == "login" {

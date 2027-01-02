@@ -9,9 +9,12 @@ tar -xzf build/upstream/Say-It-Server-linux-amd64.tar.gz -C build/image
 test "$(cat build/image/commit.txt)" = "$BUILD_SHA"
 version=$(cat build/image/version.txt)
 image="say-it-server:$version"
+if SAYIT_PASSWORD= docker compose config --quiet 2>/dev/null; then
+    echo "Compose accepted a missing password" >&2
+    exit 1
+fi
+export SAYIT_PASSWORD="$(cat /proc/sys/kernel/random/uuid)"
 test "$(docker compose config --images)" = "$image"
-cmp build/image/Say-It-Setup.html web/public/Say-It-Setup.html
-grep -Fq "/releases/download/v$version" web/public/Say-It-Setup.html
 for i in {1..45}; do
     if docker info >/dev/null 2>&1; then break; fi
     sleep 2
@@ -26,5 +29,5 @@ docker image load -i "$archive"
 test "$(docker image inspect -f '{{.Architecture}}' "$image")" = amd64
 test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$BUILD_SHA"
 bash scripts/qa/container.sh
-cp compose.yaml web/public/Say-It-Setup.html build/docker/
-(cd build/docker && sha256sum Say-It-Docker-linux-amd64.tar.gz compose.yaml Say-It-Setup.html > SHA256.txt)
+cp compose.yaml build/docker/
+(cd build/docker && sha256sum Say-It-Docker-linux-amd64.tar.gz compose.yaml > SHA256.txt)

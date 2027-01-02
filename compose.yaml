@@ -3,6 +3,9 @@ services:
   server:
     image: say-it-server:0.1.5
     pull_policy: never
+    environment:
+      # Replace the entire value with a quoted password or set it in .env.
+      SAYIT_PASSWORD: "${SAYIT_PASSWORD:?Set SAYIT_PASSWORD in compose.yaml or .env before starting Say It}"
     restart: unless-stopped
     ports:
       - "${SAYIT_BIND:-127.0.0.1}:${SAYIT_PORT:-27863}:27863"

@@ -13,16 +13,12 @@ export function Progress({ method, step }: { method: Method; step: number }) {
           <img src="./say-it.png" width="26" height="26" alt="" />
           <strong>Say It</strong>
         </div>
-        <a
-          href={"./Say-It-Setup.html#" + method}
-          target="_blank"
-          rel="noopener"
-        >
-          {method === "compose" ? "Docker Compose" : "命令行"} 安装指南 ↗
-        </a>
+        <span className="subtle">
+          {method === "compose" ? "Docker Compose" : "命令行部署"}
+        </span>
       </div>
       <ol className="setup-steps">
-        {["服务密码", "模型连接", "连接设备"].map((label, i) => (
+        {["登录服务", "模型连接", "连接设备"].map((label, i) => (
           <li
             key={label}
             aria-current={step === i ? "step" : undefined}

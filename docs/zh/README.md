@@ -4,9 +4,7 @@
 
 项目现状见[项目概览](../../README.zh-CN.md)，协作与发版规则见 [AGENTS.md](../../AGENTS.md)。
 
-## 部署
-
-- [安装服务端](design/deployment.md)介绍 Docker Compose、命令行、首次登录和升级。
+服务端安装步骤见 [README](../../README.zh-CN.md#server)。
 
 ## 产品设计
 

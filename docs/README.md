@@ -4,9 +4,7 @@ English · [简体中文](zh/README.md)
 
 See the [project overview](../README.md) for repository status and [AGENTS.md](../AGENTS.md) for contribution and release rules.
 
-## Deployment
-
-- [Server installation](design/deployment.md) covers Docker Compose, the standalone CLI, first login and upgrades.
+See the [server installation instructions](../README.md#server).
 
 ## Product design
 

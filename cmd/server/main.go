@@ -19,12 +19,28 @@ func main() {
 	dir := flag.String("data", ".runtime/data", "Private state directory")
 	cert := flag.String("cert", "", "TLS certificate file")
 	key := flag.String("key", "", "TLS private key file")
+	password := flag.String("password", "", "Initial service password (visible in shell history and process lists)")
 	flag.Parse()
+	if flag.NArg() != 0 {
+		log.Fatal("Unexpected argument. Use -help for setup options.")
+	}
+	compose := os.Getenv("SAYIT_DEPLOYMENT") == "compose"
+	if compose {
+		*password = os.Getenv("SAYIT_PASSWORD")
+		os.Unsetenv("SAYIT_PASSWORD")
+		if *password == "" {
+			log.Fatal("Set SAYIT_PASSWORD in compose.yaml before starting the service.")
+		}
+	}
 	a, err := server.New(*dir, web.Assets())
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer a.Close()
+	if err := initialize(a, *password, compose); err != nil {
+		log.Fatal(err)
+	}
+	*password = ""
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	srv := &http.Server{Addr: *addr, Handler: a, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
@@ -43,10 +59,10 @@ func main() {
 		host = "127.0.0.1"
 	}
 	log.Printf("Say It listening at %s", listener.Addr())
-	if os.Getenv("SAYIT_DEPLOYMENT") == "compose" {
-		log.Print("Open the published host port in your browser to set up Say It.")
+	if compose {
+		log.Print("Docker Compose | Open the published host port. Sign in with the service password and configure Model Studio and DeepSeek.")
 	} else {
-		log.Printf("Open %s://%s/ to set up Say It.", scheme, net.JoinHostPort(host, port))
+		log.Printf("Open %s://%s/ and sign in with the service password. Configure Model Studio and DeepSeek under Models.", scheme, net.JoinHostPort(host, port))
 	}
 	if *cert != "" || *key != "" {
 		err = srv.ServeTLS(listener, *cert, *key)

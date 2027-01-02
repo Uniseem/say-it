@@ -23,9 +23,12 @@ func TestDeviceCredentialsAndHistory(t *testing.T) {
 	defer ts.Close()
 	ctx := t.Context()
 	c := client.Client{URL: ts.URL}
+	if err := a.Initialize([]byte("test-only")); err != nil {
+		t.Fatal(err)
+	}
 	for _, desktop := range []bool{false, true} {
 		var auth struct{ Token string }
-		if e = c.Call(ctx, "login", M{"Setup": !desktop, "Password": "test-only", "Desktop": desktop}, &auth); e != nil {
+		if e = c.Call(ctx, "login", M{"Password": "test-only", "Desktop": desktop}, &auth); e != nil {
 			t.Fatal(e)
 		}
 		c.Token = auth.Token

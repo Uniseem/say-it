@@ -1,4 +1,5 @@
 #include "../../native/windows/QQPlaceholder.h"
+#include "../../native/windows/GraveChord.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
@@ -16,6 +17,23 @@ struct Editor {
 };
 
 int main() {
+    using K=GraveChord::Key;
+    using E=GraveChord::Event;
+    GraveChord chord;
+    assert(chord.route(K::grave,true,true)==E::pass);
+    assert(chord.route(K::one,true,false)==E::pass);
+    assert(chord.route(K::grave,true,false)==E::consume);
+    assert(chord.route(K::grave,false,false)==E::replay);
+    for(bool prefixFirst:{true,false}){
+        assert(chord.route(K::grave,true,false)==E::consume);
+        assert(chord.route(K::one,true,false)==E::start);
+        assert(chord.route(K::one,true,false,true)==E::consume);
+        if(prefixFirst)assert(chord.route(K::grave,false,false)==E::consume);
+        assert(chord.route(K::one,false,false)==E::release);
+        if(!prefixFirst)assert(chord.route(K::grave,false,false)==E::consume);
+        assert(chord.route(K::one,true,false)==E::pass);
+    }
+    std::puts("PASS: grave + 1, both release orders and repeat suppression");
     Editor empty;
     assert(qq::emptyLine(empty));
     assert(qq::zeroSize(nullptr,0));

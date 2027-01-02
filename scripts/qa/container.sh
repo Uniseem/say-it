@@ -13,12 +13,15 @@ docker compose exec -T server sh -ec '
   test -w /data
   test -s /etc/ssl/certs/ca-certificates.crt
   ./codex --version
-  wget -qO- http://127.0.0.1:27863/api/status | grep -q "\"deployment\":\"compose\""
+  wget -qO- http://127.0.0.1:27863/api/status | grep -q "\"setup\":false"
   wget -qO- http://127.0.0.1:27863/ | grep -q "<html"
-  password=$(cat /proc/sys/kernel/random/uuid)
-  wget -qO- --header="Content-Type: application/json" --post-data="{\"Setup\":true,\"Password\":\"$password\"}" http://127.0.0.1:27863/api/login | grep -q "\"token\""
+  test -n "$SAYIT_PASSWORD"
+  wget -qO- --header="Content-Type: application/json" --post-data="{\"Password\":\"$SAYIT_PASSWORD\"}" http://127.0.0.1:27863/api/login | grep -q "\"onboarding\":\"compose\""
 '
 docker compose down
+original="$SAYIT_PASSWORD"
+export SAYIT_PASSWORD="$(cat /proc/sys/kernel/random/uuid)"
 docker compose up -d --pull never --wait --wait-timeout 90
 docker compose exec -T server wget -qO- http://127.0.0.1:27863/api/status | grep -q '"setup":false'
+docker compose exec -T server wget -qO- --header="Content-Type: application/json" --post-data="{\"Password\":\"$original\"}" http://127.0.0.1:27863/api/login | grep -q '"token"'
 echo 'PASS: imported image, Compose, custom port, CLI runtime and persistent setup'

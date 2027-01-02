@@ -47,3 +47,8 @@ try {
 }
 if ((Test-Path $link) -or (Test-Path $registry)) { throw 'Uninstall left stale entries' }
 Write-Host 'Verified uninstallation'
+$portable = Join-Path $tools ('SayIt-Portable-' + [guid]::NewGuid().ToString('N'))
+Invoke-CheckedInstaller $setup ($quiet + @('/SAYITPORTABLE=1', "/DIR=""$portable"""))
+if ((Test-Path $link) -or (Test-Path $registry) -or (Test-Path "$portable\unins000.exe")) { throw 'Portable update registered an installation' }
+if ((Get-FileHash "$portable\sayit.exe").Hash -ne (Get-FileHash '.\build\windows\sayit.exe').Hash) { throw 'Portable update mismatch' }
+Write-Host 'Verified portable update without registration'

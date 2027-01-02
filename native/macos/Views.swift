@@ -55,6 +55,17 @@ struct Waveform: View {
 
 struct RootView: View {
     @ObservedObject var m: Model
+    @StateObject private var updates = DesktopUpdates()
+    @ViewBuilder private var updateButton: some View {
+        if let version=updates.release?.tag_name {
+            Button { updates.action(m) } label: {
+                if updates.installing {Text("正在安装…")}
+                else if let n=updates.progress {Text("下载 \(n)%    取消")}
+                else {Label(updates.failed ? "重试更新" : "更新到 \(version)",systemImage:"arrow.down.circle")}
+            }.disabled(updates.installing || m.speech != nil && updates.progress==nil)
+            .help("从 GitHub 下载经过校验的安装包并重启")
+        }
+    }
     @State private var localEditor = false
     @State private var config = Models()
     @State private var configError = ""
@@ -139,6 +150,7 @@ struct RootView: View {
         Group {
             if m.compact {
                 intro.padding(36).frame(maxWidth: 550)
+                    .overlay(alignment:.topTrailing) {updateButton.padding(.top,8).padding(.trailing,16)}
             } else {
                 NavigationSplitView {
                     List(selection: $m.page) {
@@ -157,6 +169,7 @@ struct RootView: View {
                     NavigationStack {
                         detail.navigationTitle(m.page?.rawValue ?? "Say It")
                             .toolbar {
+                                ToolbarItem { updateButton }
                                 ToolbarItem {
                                     Menu {
                                         Button("添加词条") { editWord(nil) }
@@ -175,6 +188,7 @@ struct RootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {await updates.monitor()}
         .safeAreaInset(edge: .bottom) {
             if !m.message.isEmpty {
                 HStack {
@@ -311,7 +325,7 @@ struct RootView: View {
                 Text("按键切换").tag(false)
             }.pickerStyle(.segmented)
             LabeledContent("录音快捷键") { ShortcutButton(model: m, slot: .dictation) }
-            Text("点按后录入组合键，Esc 取消。启用后，按下该组合会触发听写，输入框不会收到主键。").font(.caption).foregroundStyle(.secondary)
+            Text("默认先按住左上角波浪键，再按主键区的 1，无需 Shift。按住模式松开 1 结束，切换模式再按一次组合结束。").font(.caption).foregroundStyle(.secondary)
         }
     }
     var micPicker: some View {
@@ -426,6 +440,10 @@ struct RootView: View {
             }.padding(30)
         case .help:
             Form {
+                Section("版本更新") {
+                    Link("查看 GitHub 正式版", destination:DesktopRelease.page)
+                    Text("启动后自动检查，每天一次。发现新版时，窗口右上角会显示更新按钮。")
+                }
                 Section("开始使用") {
                     Button("练习听写和选区修改") { m.page = .trial }
                     NavigationLink("检查麦克风") { micView }

@@ -15,7 +15,7 @@ First-run setup explains microphone access, shortcut and insertion permissions, 
 
 Reject standalone letters, digits and common modifiers such as Shift. Offer only supported single keys on each platform. Check for a sensitive field first. Once allowed, capture immediately without waiting for a network connection. Escape during capture or processing cancels the session, stops retries, discards temporary buffers and prevents late results from reaching the input field.
 
-Default to hold Shift+W. Match the exact modifier set and main key. Suppress the matched main key and repeats while the shortcut is enabled. On release of the main key or a required modifier, submit once in hold mode. Ignore further releases for that press. Keep ordinary typing and other shortcuts available. Restore the saved shortcut after login or local setup unless explicitly paused.
+The default chord starts with the grave/tilde key followed by top-row 1 without Shift. In hold mode only releasing 1 submits. In toggle mode neither release submits. Repeat the full chord to finish. Suppress repeats and forward a lone grave key on release. Preserve saved bindings. Other shortcuts require an exact modifier match and submit once on release of the main key or a required modifier in hold mode.
 
 ## Recording and the overlay
 
@@ -124,7 +124,7 @@ In dictation mode, recording can start without a text field. When the user relea
 | A field has focus throughout, or the user selects one during recording | Verify that the field identified at stop still has focus and insert once. |
 | The user moves from field A to B while recording | Target B. Insert there if it retains focus. |
 | No field has focus at stop, or focus changes while waiting | Show the result in the same overlay. Clicking a field later never triggers automatic insertion. |
-| Paste posted without confirmation | Keep the result on the clipboard and dismiss the notice after 800 ms. Never paste twice. |
+| Paste posted without confirmation | Keep the result on the clipboard and dismiss the notice after 1.6 seconds. Never paste twice. |
 
 If a selection appears after dictation starts, keep dictation mode and offer **Copy** instead of overwriting it. Keep the final text visible and indicate whether there was no input field, focus changed or clipboard preparation failed. **Close** or Escape dismisses the result and keeps completed text history. An optional **Paste last dictation** shortcut inserts only on explicit activation into the field focused at that time.
 
@@ -136,7 +136,7 @@ On macOS, the system accessibility query can miss a focused chat editor. If it f
 
 WeChat 4 may expose only its main window. Say It cannot identify the conversation, field or selection in that case. For ordinary dictation in macOS WeChat only, attempt one paste if no focused control is exposed, secure input is off and the same standard, nonmodal main window remains in front from start through release and delivery. An observed change of window disarms this path. Never press Return or retry. Treat this as an unconfirmed paste. Exclude selection edits and Paste last dictation.
 
-After a paste to an external application, check that the same field still has focus and the selection has collapsed at the expected position. macOS uses UTF-16 offsets. Windows compares UI Automation range endpoints in character units. Check only the range. If focus changes after posting or the caret cannot be confirmed within 500 ms, leave the result on the clipboard and show “Insertion uncertain. Copied to clipboard.” for 800 ms. Never repeat the paste or learn from an unconfirmed edit. If the user has copied something else, preserve the newer clipboard and offer manual copying.
+After a paste to an external application, check that the same field still has focus and the selection has collapsed at the expected position. macOS uses UTF-16 offsets. Windows compares UI Automation range endpoints in character units. Check only the range. If focus changes after posting or the caret cannot be confirmed within 500 ms, leave the result on the clipboard and show “Insertion uncertain. Copied to clipboard.” for 1.6 seconds. Never repeat the paste or learn from an unconfirmed edit. If the user has copied something else, preserve the newer clipboard and offer manual copying.
 
 Perform one ordinary paste for either insertion or replacement. Keep undo and redo with the target application and operating system. Say It has no undo stack or undo shortcut. Preserve line breaks and indentation. If paste requires a temporary clipboard change, keep restoration data local and transient, restore only after confirmation if the clipboard still holds Say It’s temporary value, and never include prior contents in model context or history. Offer Copy if safe paste is unavailable.
 

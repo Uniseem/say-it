@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cwchar>
 #include "QQPlaceholder.h"
+#include "GraveChord.h"
 #pragma comment(lib,"user32")
 #pragma comment(lib,"ole32")
 #pragma comment(lib,"oleaut32")
@@ -242,7 +243,54 @@ API int clipboardText(int mode,const wchar_t* text){
     return 0;
 }
 
+static HHOOK chordHook;
+static GraveChord chord;
+static int chordCommand;
+static constexpr UINT chordEvent=WM_APP+42;
+
+static LRESULT CALLBACK ChordProc(int code,WPARAM message,LPARAM data) {
+    if(code!=HC_ACTION)return CallNextHookEx(nullptr,code,message,data);
+    const auto& event=*reinterpret_cast<KBDLLHOOKSTRUCT*>(data);
+    if(event.flags & LLKHF_INJECTED)return CallNextHookEx(nullptr,code,message,data);
+    using Key=GraveChord::Key;
+    using Event=GraveChord::Event;
+    const auto key=event.scanCode==0x29 ? Key::grave : event.scanCode==0x02 ? Key::one : Key::other;
+    if(!chord.pending && key!=Key::grave && !chord.oneHeld)return CallNextHookEx(nullptr,code,message,data);
+    const bool down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN;
+    const bool modified=(GetAsyncKeyState(VK_SHIFT)|GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_MENU)|
+        GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000;
+    auto result=chord.route(key,down,modified,down && key!=Key::other && GetAsyncKeyState(event.vkCode)<0);
+    if(result==Event::start)PostMessageW(owner,chordEvent,chordCommand,0);
+    if(result==Event::release && chordCommand==10)PostMessageW(owner,chordEvent,12,0);
+    if(result==Event::replay || result==Event::replayAndPass){
+        INPUT pair[2]{};
+        for(int i=0;i<2;i++){
+            pair[i].type=INPUT_KEYBOARD;
+            pair[i].ki.wScan=0x29;
+            pair[i].ki.dwFlags=KEYEVENTF_SCANCODE|(i?KEYEVENTF_KEYUP:0);
+        }
+        SendInput(2,pair,sizeof(INPUT));
+    }
+    if(result==Event::pass || result==Event::replayAndPass)return CallNextHookEx(nullptr,code,message,data);
+    return 1;
+}
+
+API int bindGrave(int command) {
+    if(chordHook)UnhookWindowsHookEx(chordHook);
+    chordHook=nullptr;
+    chord={};
+    chordCommand=command;
+    if(!command)return 1;
+    if(!owner || !dispatch)return 0;
+    HMODULE module=nullptr;
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&ChordProc),&module))return 0;
+    chordHook=SetWindowsHookExW(WH_KEYBOARD_LL,ChordProc,module,0);
+    return chordHook!=nullptr;
+}
+
 static LRESULT CALLBACK WindowProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR, DWORD_PTR) {
+    if(msg==chordEvent && chordHook){dispatch(int(w));return 0;}
     if(msg==WM_HOTKEY){dispatch(int(w));return 0;}
     if(msg==iconEvent){
         if(l==WM_LBUTTONUP)dispatch(1);
@@ -282,6 +330,7 @@ API int initTray(HWND hwnd,Command callback){
     return Shell_NotifyIconW(NIM_ADD,&tray);
 }
 API void destroyTray(){
+    bindGrave(0);
     Shell_NotifyIconW(NIM_DELETE,&tray);
     if(tray.hIcon){DestroyIcon(tray.hIcon);tray.hIcon=nullptr;}
     RemoveWindowSubclass(owner,WindowProc,1);
